@@ -1,0 +1,96 @@
+## Active Planet Parser – Local Development
+
+API-only backend exposing existing sports objects and accommodations, with enrichment via RapidAPI and AI (Step 1).
+
+### Requirements
+- Docker Desktop (or Docker Engine) + Docker Compose
+
+### 1) Configure environment
+Create a local .env file based on the example.
+
+Key variables used during dev:
+- `API_TOKEN`: shared token for requests (`Authorization: Token <key>`)
+- `DB_URL`, `REDIS_URL`: dev defaults point to local compose services
+
+### 2) Start the stack (Docker)
+
+```bash
+docker compose -f ops/docker-compose.dev.yml up --build
+# or run detached
+docker compose -f ops/docker-compose.dev.yml up --build -d
+```
+
+Once started:
+- Health: `http://localhost:8000/health`
+- Docs (Swagger UI): `http://localhost:8000/docs`
+
+### 3) Auth header for API calls
+All endpoints require token auth in Step 1.
+
+```
+Authorization: Token <API_TOKEN>
+```
+
+### Common developer commands
+
+Run these inside the web container or with Poetry on your host if you prefer a local venv.
+
+```bash
+# into container shell (when running in foreground)
+docker compose -f ops/docker-compose.dev.yml exec web bash
+
+# run migrations (container)
+python manage.py migrate
+
+# run tests (container)
+pytest -q
+
+# logs
+docker compose -f ops/docker-compose.dev.yml logs -f web
+```
+
+If running without Docker:
+```bash
+poetry install
+poetry run python manage.py migrate
+poetry run python manage.py runserver 0.0.0.0:8000
+```
+
+### Project structure
+
+```
+src/
+  core/                # settings, urls, middleware, auth (token), rate_limit, errors
+  interfaces/http/     # routers, DTOs/serializers, pagination, filters
+  domain/
+    sports/
+    accommodations/
+  integrations/
+    customer/          # etl_client.py, mapper.py, etl_run.py (one-off)
+    rapidapi/          # client.py, mappers.py, cache.py, tests
+    ai/                # client.py, prompts.py, validators.py, tests
+  db/                  # migrations
+ops/
+  docker-compose.dev.yml
+tests/
+```
+
+### Useful URLs
+- Health: `http://localhost:8000/health`
+- OpenAPI schema: `http://localhost:8000/schema`
+- Swagger UI: `http://localhost:8000/docs`
+
+### Troubleshooting
+- Port 8000 already in use: stop the process bound to 8000 or edit `docker-compose.dev.yml` ports.
+- Docs page error: ensure `INSTALLED_APPS` include `django.contrib.auth`, `sessions`, and restart the web service.
+- Database connection errors: confirm containers are healthy and `DB_URL`/`POSTGRES_*` match compose defaults.
+- Windows paths with spaces: already supported; compose mounts use relative paths from `ops/` to project root.
+
+### Next steps (Step 1 scope)
+- Implement token auth middleware and rate limiting
+- Add models/migrations for SportObject and Accommodation
+- Customer ETL one-off import
+- RapidAPI enrichment client + caching
+- AI contact finder with cost logging and budget guard
+
+
