@@ -18,13 +18,18 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
     "drf_spectacular",
+    "domain.sports",
+    "domain.accommodations",
 ]
 
 MIDDLEWARE = [
+    "core.middleware.request_id.RequestIdMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "core.auth.TokenAuthMiddleware",
+    "core.rate_limit.RateLimitMiddleware",
 ]
 
 ROOT_URLCONF = "core.urls"
@@ -59,12 +64,45 @@ STATIC_URL = "/static/"
 
 REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "EXCEPTION_HANDLER": "core.errors.drf_exception_handler_with_unified_error",
 }
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "Active Planet Parser API",
-    "DESCRIPTION": "API-only backend for sports objects and accommodations",
+    "DESCRIPTION": """
+    API-only backend for sports objects and accommodations with enrichment via RapidAPI and AI.
+    
+    ## Authentication
+    All endpoints require token authentication:
+    ```
+    Authorization: Token <your-api-token>
+    ```
+    
+    ## Rate Limits
+    - 60 requests per minute per token/IP
+    - Returns `429 Too Many Requests` when exceeded
+    
+    ## Error Format
+    All errors follow unified JSON schema with `code`, `message`, `details`, and `correlation_id`.
+    """,
     "VERSION": "0.1.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SCHEMA_PATH_PREFIX": "/api/",
+    "AUTHENTICATION_WHITELIST": [],
+    "SECURITY": [
+        {
+            "TokenAuth": []
+        }
+    ],
+    "SECURITY_DEFINITIONS": {
+        "TokenAuth": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "Authorization",
+            "description": "Token-based authentication. Format: 'Token <your-token>'"
+        }
+    },
 }
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

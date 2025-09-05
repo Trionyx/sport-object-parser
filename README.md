@@ -86,9 +86,48 @@ tests/
 - Database connection errors: confirm containers are healthy and `DB_URL`/`POSTGRES_*` match compose defaults.
 - Windows paths with spaces: already supported; compose mounts use relative paths from `ops/` to project root.
 
+## API Usage Guide (Customer Integration)
+
+### Authentication
+All API endpoints require token authentication via the `Authorization` header:
+
+```
+Authorization: Token <your-api-token>
+```
+
+**Important**: Use `Token ` (with space) not `Bearer `.
+
+### Rate Limits
+- **Limit**: 60 requests per minute per token/IP
+- **Headers**: Rate limit info returned in response headers
+- **Exceeded**: Returns `429 Too Many Requests` with JSON error
+- **Scope**: Per token (if provided) or per IP address
+
+### Error Format
+All errors follow a unified JSON schema:
+
+```json
+{
+  "code": "ErrorType",
+  "message": "Human readable error message",
+  "details": { /* optional additional context */ },
+  "correlation_id": "uuid-for-tracking"
+}
+```
+
+### Common Error Codes
+- `Unauthorized` (401): Missing or invalid token
+- `RateLimited` (429): Too many requests
+- `NotFound` (404): Resource not found
+- `ValidationError` (400): Invalid request data
+
+### Request Tracking
+- Include `X-Request-ID` header for request correlation
+- Response includes same `X-Request-ID` for tracking
+
 ### Next steps (Step 1 scope)
-- Implement token auth middleware and rate limiting
-- Add models/migrations for SportObject and Accommodation
+- Implement token auth middleware and rate limiting ✅
+- Add models/migrations for SportObject and Accommodation ✅
 - Customer ETL one-off import
 - RapidAPI enrichment client + caching
 - AI contact finder with cost logging and budget guard
