@@ -1,0 +1,137 @@
+# Project: Active Planet Parser
+# Goal: API-only backend that exposes existing sports objects & accommodations from the customer's legacy API, enriches them via RapidAPI (Local Business Data), and uses AI to find missing contacts (phones/emails; name/title optional). Step 1 only.
+
+## Environments & Tooling
+- Dev: Windows 11 (local), Docker for dev.
+- Server: latest Ubuntu (production/stage).
+- Python 3.11+, Poetry, Docker Compose.
+- API framework: Django REST Framework (API-only).
+- Auth: Token header only (e.g., `Authorization: Token <key>`). No user mgmt in Step 1.
+
+## Integrations
+- Customer API: one-off ETL (NOT continuous migration). Persist `customer_id` as a first-class field for retrieval.
+- RapidAPI: Local Business Data (letscrape) for business lookups (instead of direct Google APIs).
+  - Base: https://rapidapi.com/letscrape-6bRBa3QguO5/api/local-business-data
+  - Use: Place search → details (website, phone; email if present) with quotas, retries, and caching.
+- AI contact finder (OpenAI-compatible): fallback to extract phones/emails (and optionally contact person & title) from the official website/contact pages. Log token cost; daily budget guard.
+
+## Data
+- Customer DB lacks GEO. Step 1 stores data without geospatial filtering. (Geocoding is deferred.)
+- MUST store and expose original `customer_id`.
+- Normalize: name, country, city, type, seasonality, sports list, opening hours (if present), website/phone/email.
+- Provenance: store `source` (customer_api | rapidapi | ai), `external_id` (if any), `source_url`, `fetched_at`, and `raw_json`.
+- Dedup keys: prefer external business `place_id` (if RapidAPI returns) OR (normalized name + city).
+
+## Endpoints (Step 1)
+GET  /health                                  -> {status, version, time}
+GET  /docs                                    -> OpenAPI UI
+GET  /api/sport-objects                       -> list + filters (customer_id, country, city, type); pagination/sort
+GET  /api/accommodations                      -> list + filters; pagination/sort
+GET  /api/sport-objects/enrichment            -> aggregated contacts/status by object (from RapidAPI/AI); filters: matched, source
+GET  /api/sport-objects/{customer_id}         -> fetch single object by original customer id
+
+## One-off ETL from Customer API (clarification)
+- This is a single-run import job (ETL script), not a live sync/migration.
+- Steps: fetch → map to our schema → validate/clean → persist → report (counts, rejects).
+- Keep `customer_id` intact; preserve original fields in `raw_json` for audit.
+
+## RapidAPI (Local Business Data) usage
+- Search strategy: name + city/country; if available, use legacy URL hints.
+- Details: website, phone, rating/hours if present; email rarely present → rely on AI fallback.
+- Robustness: exponential backoff; per-key RPS limit; cache successful detail responses for 24h.
+
+## AI contact finder
+- Scope: official website pages only (home, /contact, /about). Crawl max 2 hops.
+- Extract: phones, emails; optionally contact person’s name & title (if clearly stated).
+- Validate emails (regex; MX optional if time allows). De-duplicate; store `confidence` and `source_url`.
+- Cost control: log per-call token cost; enforce daily budget (env var).
+
+## Auth & Security
+- Token header only. Reject if missing/invalid (401).
+- Basic rate limit per token/IP; return JSON error with 429.
+
+## Error & Logging
+- Unified JSON error schema `{code, message, details?, correlation_id}`.
+- Structured logs (JSON) with request-id/correlation-id.
+- Log RapidAPI quota events and AI cost summaries.
+
+## Directory layout
+- src/core: settings, urls, middleware (request-id), errors, auth (token), rate_limit
+- src/domain/{sports,accommodations}: models, schemas (pydantic), repos, services
+- src/interfaces/http: routers, serializers/DTOs, pagination, filters
+- src/integrations/customer: etl_client.py, mapper.py, etl_run.py (one-off)
+- src/integrations/rapidapi: client.py, mappers.py, cache.py, tests
+- src/integrations/ai: client.py, prompts.py, validators.py, tests
+- src/db: migrations
+- tests: unit + simple API tests
+- ops: docker-compose.dev.yml
+- .env.example, pyproject.toml, pre-commit, ruff/black
+
+## Environment (.env)
+APP_ENV=dev|stage|prod
+SECRET_KEY=...
+API_TOKEN=...                      # simple shared token
+DB_URL=postgresql+psycopg://user:pass@host:5432/db
+REDIS_URL=redis://localhost:6379/0  # for rate limits/caching if used
+RAPIDAPI_KEY=...
+RAPIDAPI_HOST=local-business-data.p.rapidapi.com
+AI_API_KEY=...
+AI_DAILY_BUDGET_USD=5.0
+REQUESTS_PER_MINUTE=60
+LOG_LEVEL=INFO
+
+## Minimal schema (illustrative)
+# Keep raw_json for future mapping; persist essential normalized fields.
+SportObject:
+  id: UUID
+  customer_id: str   # REQUIRED
+  name: str
+  country: str|null
+  city: str|null
+  type: str|null
+  seasonality: str|null
+  sports: list[str]  # normalized from strings like "Football (FIFA),Tennis (ITF)"
+  opening_hours: str|null
+  website: str|null
+  phone: str|null
+  email: str|null
+  provenance: [{source, external_id?, source_url?, fetched_at}]
+  raw_json: jsonb
+
+Accommodation:
+  id: UUID
+  customer_id: str
+  name: str|null
+  country: str|null
+  city: str|null
+  website: str|null
+  phone: str|null
+  email: str|null
+  raw_json: jsonb
+
+## Mapping hints (from the customer's sample)
+- Keep `id` → `customer_id` (string).
+- `pagetitle` → `name`
+- `Country` → `country`; `City` → `city`
+- `Type`, `Seasonality` → normalize to plain strings
+- `Olympic sports` / `Non-Olympic sports` / `Paralympic sports` → tokenize by comma to `sports[]`
+- `Site link`, `Contact managers`, `General information` (MIGX JSON), etc. → parse where clean; always keep original in `raw_json`
+- Many HTML fields (e.g., `content`, `Sports infrastructure`) → strip tags for text; store raw in `raw_json`
+
+## What to generate on request
+1) Project skeleton with Poetry & docker-compose.dev (Ubuntu-ready images).
+2) Models/migrations for SportObject/Accommodation (no geo fields in Step 1).
+3) Token-auth middleware; rate limiting; unified error schema.
+4) Endpoints defined above (+ OpenAPI examples that match non-IT expectations).
+5) Customer ETL script: pulls, maps (per hints), validates, persists, writes a CSV/JSON report.
+6) RapidAPI client with search→details pipeline, retries, caching, and mappers.
+7) AI wrapper with prompt to extract phones/emails (+ optional person name/title), cost logging, 2-hop crawler.
+8) Tests for mappers/services and a couple of API happy-paths.
+
+## Acceptance checklist (Step 1)
+- API alive (/health), docs at /docs; Token auth enforced.
+- Legacy data imported one-off; `/api/sport-objects` returns records with `customer_id`.
+- `/api/sport-objects/{customer_id}` returns a single record by original ID.
+- RapidAPI enrichment available at `/api/sport-objects/enrichment` for existing objects.
+- AI fallback adds >100 valid contact entries (phone/email), with provenance and (optional) contact name/title when present.
+- Logs show AI cost summaries; rate limits enforced; errors structured.
