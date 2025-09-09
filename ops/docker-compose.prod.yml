@@ -28,7 +28,9 @@ services:
   api:
     container_name: api
     image: ghcr.io/gptech-lab/active-planet-parser:latest
-    env_file: ../.env              
+    env_file: ../.env
+    environment:
+      PYTHONPATH: /app/src
     depends_on:
       db:
         condition: service_healthy
@@ -39,11 +41,12 @@ services:
     command: >
       sh -c "
       python manage.py migrate &&
-      gunicorn core.asgi:application
-        -k uvicorn.workers.UvicornWorker
+      gunicorn core.wsgi:application
         --bind 0.0.0.0:8000
         --workers 3
-        --timeout 60"
+        --timeout 60
+        --access-logfile -
+        --error-logfile -"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
       interval: 15s
