@@ -1,31 +1,56 @@
 name: CI/CD
 
 on:
-  push:
+  pull_request:
     branches: [ "main" ]
+    types: [opened, synchronize, reopened, closed]
 
 permissions:
   contents: read
-  packages: write   # needed to push to GHCR
+  packages: write   # required only for the push-to-GHCR job
 
 jobs:
-  build-and-push:
+  # --- CI on PR open/update (no push, no deploy) ---
+  build-check:
+    # Run for non-closed PR events (opened/synchronize/reopened)
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
-      # Checkout source code
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      # Setup Docker Buildx
-      - uses: docker/setup-buildx-action@v3
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
-      # Login to GitHub Container Registry (GHCR)
-      - uses: docker/login-action@v3
+      - name: Build image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+
+  # --- Build & Push & Deploy only when PR is merged from dev -> main ---
+  build-and-push:
+    # Trigger only when PR is closed AND merged AND (head=dev, base=main)
+    if: >
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.ref == 'dev'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Generate metadata (tags, labels)
       - name: Docker meta
         id: meta
         uses: docker/metadata-action@v5
@@ -35,7 +60,6 @@ jobs:
             type=raw,value=latest
             type=sha
 
-      # Build and push image to GHCR
       - name: Build and Push
         uses: docker/build-push-action@v6
         with:
@@ -46,9 +70,10 @@ jobs:
 
   deploy:
     needs: build-and-push
+    # Run only if the previous job actually ran & succeeded
+    if: needs.build-and-push.result == 'success'
     runs-on: ubuntu-latest
     steps:
-      # SSH into server and deploy
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
@@ -65,10 +90,9 @@ jobs:
             mkdir -p "$APP_DIR"
             cd "$APP_DIR"
 
-            # If this is not a git repo, initialize it in-place (safe for non-empty dir with .env etc.)
+            # Initialize git repo in-place if needed (works in non-empty dir)
             if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
               git init
-              # add or reset origin URL
               if git remote | grep -q '^origin$'; then
                 git remote set-url origin "$REPO_SSH"
               else
@@ -76,17 +100,14 @@ jobs:
               fi
             fi
 
-            # Fetch and hard reset to the remote branch
+            # Pull latest code from main
             git fetch --depth=1 origin "$BRANCH"
             git checkout -B "$BRANCH" "origin/$BRANCH"
             git reset --hard "origin/$BRANCH"
 
-            # Pull latest container image from GHCR
+            # Pull latest image and (re)start services
             docker pull ghcr.io/${{ github.repository }}:latest
-
-            # Start/Update containers using prod compose in ops/
             docker compose -f ops/docker-compose.prod.yml up -d --remove-orphans
 
-            # Optional cleanup of dangling images/layers
+            # Housekeeping
             docker system prune -f
-
