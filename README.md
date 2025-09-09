@@ -128,7 +128,7 @@ All errors follow a unified JSON schema:
 ### Next steps (Step 1 scope)
 - Implement token auth middleware and rate limiting ✅
 - Add models/migrations for SportObject and Accommodation ✅
-- Basic CI/CD
+- Basic CI/CD ✅
 - Customer ETL one-off import
 - RapidAPI enrichment client + caching
 - AI contact finder with cost logging and budget guard
