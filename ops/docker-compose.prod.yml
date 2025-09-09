@@ -31,6 +31,11 @@ services:
     env_file: ../.env
     environment:
       PYTHONPATH: /app/src
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: active_planet
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
     depends_on:
       db:
         condition: service_healthy
@@ -40,7 +45,9 @@ services:
       - "8000:8000"
     command: >
       sh -c "
+      echo 'Starting migration...' &&
       python manage.py migrate &&
+      echo 'Migration completed, starting server...' &&
       gunicorn core.wsgi:application
         --bind 0.0.0.0:8000
         --workers 3
@@ -48,7 +55,7 @@ services:
         --access-logfile -
         --error-logfile -"
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health || exit 1"]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
       interval: 15s
       timeout: 3s
       retries: 10
