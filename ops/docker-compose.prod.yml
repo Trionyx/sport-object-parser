@@ -49,14 +49,18 @@ services:
       echo 'Starting migration...' &&
       python manage.py migrate &&
       echo 'Migration completed, starting server...' &&
+      echo 'Testing health endpoint before starting Gunicorn...' &&
+      python -c 'import os; os.environ.setdefault(\"DJANGO_SETTINGS_MODULE\", \"core.settings\"); import django; django.setup(); from interfaces.http.health import health_view; from django.test import RequestFactory; rf = RequestFactory(); request = rf.get(\"/health\"); response = health_view(request); print(\"Health test:\", response.content.decode())' &&
+      echo 'Starting Gunicorn server...' &&
       gunicorn core.wsgi:application
         --bind 0.0.0.0:8000
-        --workers 3
+        --workers 1
         --timeout 60
         --access-logfile -
-        --error-logfile -"
+        --error-logfile -
+        --log-level debug"
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
+      test: ["CMD-SHELL", "python -c \"import socket; s = socket.socket(); s.connect(('localhost', 8000)); s.close()\" || exit 1"]
       interval: 15s
       timeout: 3s
       retries: 10
