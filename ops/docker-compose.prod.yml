@@ -52,13 +52,14 @@ services:
       echo 'Testing health endpoint before starting Gunicorn...' &&
       python -c 'import os; os.environ.setdefault(\"DJANGO_SETTINGS_MODULE\", \"core.settings\"); import django; django.setup(); from interfaces.http.health import health_view; from django.test import RequestFactory; rf = RequestFactory(); request = rf.get(\"/health\"); response = health_view(request); print(\"Health test:\", response.content.decode())' &&
       echo 'Starting Gunicorn server...' &&
-      gunicorn core.wsgi:application
-        --bind 0.0.0.0:8000
-        --workers 1
-        --timeout 60
-        --access-logfile -
-        --error-logfile -
-        --log-level debug"
+      gunicorn \
+        --bind 0.0.0.0:8000 \
+        --workers 1 \
+        --timeout 60 \
+        --access-logfile - \
+        --error-logfile - \
+        --log-level debug \
+        core.wsgi:application"
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import socket; s = socket.socket(); s.connect(('localhost', 8000)); s.close()\" || exit 1"]
       interval: 15s
