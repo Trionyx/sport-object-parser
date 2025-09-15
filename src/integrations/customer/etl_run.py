@@ -1,0 +1,446 @@
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import time
+from typing import Any, Dict, List, Optional
+
+from django.core.management.base import BaseCommand, CommandError
+from django.core.validators import validate_email
+from django.db import transaction
+
+from core.models import Object, LegacyObject, Address, Sport, ObjectSport, SportTotal, Contact, InfraDetail, LodgingLink
+from .etl_client import CustomerETLClient
+from .mappers import LegacyDataMapper
+
+logger = logging.getLogger(__name__)
+
+
+class Command(BaseCommand):
+    help = 'Run one-off ETL import from customer legacy API'
+    
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--batch-size',
+            type=int,
+            default=50,
+            help='Number of records to process per batch'
+        )
+        parser.add_argument(
+            '--delay',
+            type=float,
+            default=0.5,
+            help='Delay between requests in seconds (default: 0.5)'
+        )
+        parser.add_argument(
+            '--dry-run',
+            action='store_true',
+            help='Run without saving to database'
+        )
+        parser.add_argument(
+            '--save-id-list',
+            action='store_true',
+            help='Save the ID list to a file for reference'
+        )
+        parser.add_argument(
+            '--id-list-file',
+            type=str,
+            default='legacy_object_ids.json',
+            help='File to save/load ID list'
+        )
+        parser.add_argument(
+            '--max-objects',
+            type=int,
+            help='Maximum number of objects to process (for testing)'
+        )
+    
+    def handle(self, *args, **options):
+        batch_size = options['batch_size']
+        delay = options['delay']
+        dry_run = options['dry_run']
+        save_id_list = options['save_id_list']
+        id_list_file = options['id_list_file']
+        max_objects = options['max_objects']
+        
+        if dry_run:
+            self.stdout.write(self.style.WARNING('DRY RUN MODE - No data will be saved'))
+        
+        # Initialize clients
+        client = CustomerETLClient()
+        mapper = LegacyDataMapper()
+        
+        # Test connection
+        if not client.test_connection():
+            raise CommandError('Failed to connect to legacy API')
+        
+        self.stdout.write(self.style.SUCCESS('Connected to legacy API successfully'))
+        
+        try:
+            # Get object ID list
+            object_ids = self._get_object_ids(client, id_list_file, save_id_list, max_objects)
+            
+            if not object_ids:
+                raise CommandError('No object IDs found')
+            
+            self.stdout.write(f'Found {len(object_ids)} objects to process')
+            
+            # Process objects
+            stats = self._import_objects(client, mapper, object_ids, batch_size, delay, dry_run)
+            
+            self._print_summary(stats)
+            
+        except Exception as e:
+            logger.error(f"ETL failed: {e}")
+            raise CommandError(f"ETL failed: {e}")
+    
+    def _get_object_ids(self, client: CustomerETLClient, id_list_file: str, 
+                       save_id_list: bool, max_objects: Optional[int]) -> List[int]:
+        """Get list of object IDs from legacy API."""
+        # Try to load from file first
+        if os.path.exists(id_list_file):
+            try:
+                with open(id_list_file, 'r') as f:
+                    cached_ids = json.load(f)
+                    self.stdout.write(f'Loaded {len(cached_ids)} IDs from {id_list_file}')
+                    if max_objects:
+                        cached_ids = cached_ids[:max_objects]
+                    return cached_ids
+            except Exception as e:
+                self.stdout.write(f'Failed to load cached IDs: {e}')
+        
+        # Fetch from API
+        self.stdout.write('Fetching object ID list from legacy API...')
+        try:
+            object_ids = client.get_object_list()
+            if not isinstance(object_ids, list):
+                raise CommandError('Invalid response format from legacy API')
+            
+            if max_objects:
+                object_ids = object_ids[:max_objects]
+            
+            # Save to file if requested
+            if save_id_list:
+                with open(id_list_file, 'w') as f:
+                    json.dump(object_ids, f, indent=2)
+                self.stdout.write(f'Saved {len(object_ids)} IDs to {id_list_file}')
+            
+            return object_ids
+            
+        except Exception as e:
+            raise CommandError(f'Failed to fetch object IDs: {e}')
+    
+    def _import_objects(self, client: CustomerETLClient, mapper: LegacyDataMapper,
+                       object_ids: List[int], batch_size: int, delay: float, 
+                       dry_run: bool) -> Dict[str, int]:
+        """Import objects from legacy API."""
+        self.stdout.write('Starting objects import...')
+        
+        stats = {'processed': 0, 'created': 0, 'errors': 0, 'accommodations': 0}
+        
+        # Process in batches
+        for i in range(0, len(object_ids), batch_size):
+            batch_ids = object_ids[i:i + batch_size]
+            self.stdout.write(f'Processing batch {i//batch_size + 1}: objects {i+1}-{min(i+batch_size, len(object_ids))}')
+            
+            for obj_id in batch_ids:
+                try:
+                    stats['processed'] += 1
+                    
+                    # Add delay between requests
+                    if delay > 0:
+                        time.sleep(delay)
+                    
+                    # Fetch object data
+                    obj_data = client.get_sport_object_by_id(obj_id)
+                    
+                    if not dry_run:
+                        created, accommodations_created = self._create_sport_object(obj_data, mapper, client, delay)
+                        if created:
+                            stats['created'] += 1
+                        stats['accommodations'] += accommodations_created
+                    else:
+                        # Dry run - just validate mapping
+                        mapped = mapper.map_sport_object(obj_data)
+                        if mapped:
+                            stats['created'] += 1
+                        
+                except Exception as e:
+                    stats['errors'] += 1
+                    logger.error(f"Error processing object {obj_id}: {e}")
+                    self.stdout.write(
+                        self.style.ERROR(f"Error processing object {obj_id}: {e}")
+                    )
+        
+        return stats
+    
+    
+    def _create_sport_object(self, obj_data: Dict[str, Any], mapper: LegacyDataMapper, 
+                           client: CustomerETLClient, delay: float) -> tuple[bool, int]:
+        """Create sport object and related records, including linked accommodations."""
+        legacy_id = obj_data.get('id')
+        
+        # Check if already exists
+        if Object.objects.filter(legacy_id=legacy_id).exists():
+            return False, 0
+        
+        mapped_data = mapper.map_sport_object(obj_data)
+        accommodations_created = 0
+        
+        with transaction.atomic():
+            # Create main object
+            obj = Object.objects.create(
+                legacy_id=legacy_id,
+                name=mapped_data['name'],
+                slug=mapped_data['slug'],
+                is_published=mapped_data['is_published'],
+                description_html=mapped_data['description_html'],
+                description_text=mapped_data['description_text'],
+                website_url=mapped_data['website_url'],
+                geo_url=mapped_data['geo_url'],
+                lat=mapped_data['lat'],
+                lng=mapped_data['lng'],
+                notes=mapped_data['notes']
+            )
+            
+            # Create legacy object record
+            LegacyObject.objects.create(
+                legacy_id=legacy_id,
+                legacy_uri=obj_data.get('uri'),
+                raw=obj_data,
+                processing_step=1
+            )
+            
+            # Create address
+            Address.objects.create(
+                object=obj,
+                country=obj_data.get('Country', ''),
+                city=obj_data.get('City', ''),
+                line1=obj_data.get('Full address', ''),
+                is_incomplete=not bool(obj_data.get('Full address'))
+            )
+            
+            # Create sports from Olympic/Non-Olympic/Paralympic fields
+            self._create_sports_from_legacy(obj, obj_data)
+            
+            # Create contacts from MIGX data
+            self._create_contacts_from_legacy(obj, obj_data)
+            
+            # Create infrastructure details
+            self._create_infra_details_from_legacy(obj, obj_data)
+            
+            # Create lodging links and fetch accommodations
+            accommodations_created = self._create_lodging_links_and_accommodations(
+                obj, obj_data, client, delay
+            )
+        
+        return True, accommodations_created
+    
+    def _create_sports_from_legacy(self, obj: Object, obj_data: Dict[str, Any]):
+        """Create sports from legacy Olympic/Non-Olympic/Paralympic fields."""
+        sport_categories = [
+            ('Olympic sports', 'olympic'),
+            ('Non-Olympic sports', 'non_olympic'),
+            ('Paralympic sports', 'paralympic')
+        ]
+        
+        for field_name, category in sport_categories:
+            sports_text = obj_data.get(field_name, '')
+            if sports_text:
+                sports_list = [s.strip() for s in sports_text.split(',') if s.strip()]
+                
+                for sport_name in sports_list:
+                    # Extract federation from parentheses
+                    federation = None
+                    if '(' in sport_name and ')' in sport_name:
+                        match = re.search(r'\(([^)]+)\)', sport_name)
+                        if match:
+                            federation = match.group(1)
+                            sport_name = sport_name.replace(f'({federation})', '').strip()
+                    
+                    # Create or get sport
+                    sport, _ = Sport.objects.get_or_create(
+                        name=sport_name,
+                        defaults={'federation': federation}
+                    )
+                    
+                    # Create object-sport relationship
+                    ObjectSport.objects.get_or_create(
+                        object=obj,
+                        sport=sport,
+                        category=category
+                    )
+    
+    def _create_contacts_from_legacy(self, obj: Object, obj_data: Dict[str, Any]):
+        """Create contacts from MIGX Contact managers field."""
+        import json
+        
+        contacts_json = obj_data.get('Contact managers', '')
+        if contacts_json:
+            try:
+                contacts_data = json.loads(contacts_json)
+                if isinstance(contacts_data, list):
+                    for contact_data in contacts_data:
+                        if isinstance(contact_data, dict) and contact_data.get('fio'):
+                            Contact.objects.create(
+                                object=obj,
+                                name=contact_data['fio'],
+                                title=contact_data.get('jobtitle'),
+                                phone=self._validate_phone(contact_data.get('tel')),
+                                email=self._validate_email(contact_data.get('email')),
+                                note=contact_data.get('comment'),
+                                active=contact_data.get('active', '1') == '1'
+                            )
+            except (json.JSONDecodeError, KeyError) as e:
+                logger.warning(f"Failed to parse contacts for object {obj.legacy_id}: {e}")
+    
+    def _create_infra_details_from_legacy(self, obj: Object, obj_data: Dict[str, Any]):
+        """Create infrastructure details from Sports infrastructure field."""
+        infra_text = obj_data.get('Sports infrastructure', '')
+        if infra_text:
+            # Simple HTML stripping and splitting
+            import re
+            clean_text = re.sub(r'<[^>]+>', '', infra_text).strip()
+            if clean_text:
+                InfraDetail.objects.create(
+                    object=obj,
+                    key='infrastructure',
+                    value=clean_text
+                )
+    
+    def _create_lodging_links_and_accommodations(self, obj: Object, obj_data: Dict[str, Any],
+                                               client: CustomerETLClient, delay: float) -> int:
+        """Create lodging links and fetch linked accommodations."""
+        accommodations_created = 0
+        lodging_urls = obj_data.get('Lodging objects', [])
+        
+        if isinstance(lodging_urls, list):
+            for url in lodging_urls:
+                if isinstance(url, str) and 'idhotel=' in url:
+                    # Extract hotel ID from URL
+                    import re
+                    match = re.search(r'idhotel=(\d+)', url)
+                    if match:
+                        hotel_id = int(match.group(1))
+                        
+                        # Create lodging link
+                        LodgingLink.objects.create(
+                            object=obj,
+                            source='activeplanet',
+                            external_id=str(hotel_id),
+                            url=url
+                        )
+                        
+                        # Fetch and create accommodation
+                        try:
+                            if delay > 0:
+                                time.sleep(delay)
+                            
+                            acc_data = client.get_accommodation_by_id(hotel_id)
+                            if self._create_accommodation(acc_data):
+                                accommodations_created += 1
+                                
+                        except Exception as e:
+                            logger.warning(f"Failed to fetch accommodation {hotel_id}: {e}")
+        
+        return accommodations_created
+    
+    def _create_accommodation(self, acc_data: Dict[str, Any]) -> bool:
+        """Create accommodation record."""
+        legacy_id = acc_data.get('id')
+        
+        # Check if already exists
+        if LegacyObject.objects.filter(legacy_id=legacy_id).exists():
+            return False
+        
+        with transaction.atomic():
+            # Create accommodation (using our existing model)
+            from domain.accommodations.models import Accommodation
+            accommodation = Accommodation.objects.create(
+                customer_id=str(legacy_id),
+                name=acc_data.get('pagetitle', ''),
+                country=acc_data.get('Country', ''),
+                city=acc_data.get('City', ''),
+                website=self._validate_url(acc_data.get('Site link')),
+                phone=self._validate_phone(acc_data.get('tel')),
+                email=self._validate_email(acc_data.get('email')),
+                raw_json=acc_data
+            )
+            
+            # Create legacy object record
+            LegacyObject.objects.create(
+                legacy_id=legacy_id,
+                legacy_uri=acc_data.get('uri'),
+                raw=acc_data,
+                processing_step=1
+            )
+        
+        return True
+    
+    def _validate_phone(self, phone: str) -> Optional[str]:
+        """Validate and return phone if valid."""
+        if not phone:
+            return None
+        
+        phone = phone.strip()
+        phone_regex = re.compile(r'^[+()0-9\s\-]{7,20}$')
+        if phone_regex.match(phone):
+            return phone
+        
+        return None
+    
+    def _validate_email(self, email: str) -> Optional[str]:
+        """Validate and return email if valid."""
+        if not email:
+            return None
+        
+        email = email.strip()
+        try:
+            validate_email(email)
+            return email
+        except Exception:
+            return None
+    
+    def _validate_url(self, url: str) -> Optional[str]:
+        """Validate and return URL if valid."""
+        if not url:
+            return None
+        
+        try:
+            from django.core.validators import URLValidator
+            validator = URLValidator()
+            validator(url)
+            return url
+        except Exception:
+            return None
+    
+    def _print_summary(self, stats: Dict[str, int]):
+        """Print import summary."""
+        self.stdout.write('\n' + '='*50)
+        self.stdout.write('IMPORT SUMMARY')
+        self.stdout.write('='*50)
+        
+        self.stdout.write(f'\nSport Objects:')
+        self.stdout.write(f'  Processed: {stats["processed"]}')
+        self.stdout.write(f'  Created: {stats["created"]}')
+        self.stdout.write(f'  Errors: {stats["errors"]}')
+        
+        self.stdout.write(f'\nAccommodations:')
+        self.stdout.write(f'  Created: {stats["accommodations"]}')
+        
+        total_processed = stats['processed']
+        total_created = stats['created']
+        total_errors = stats['errors']
+        total_accommodations = stats['accommodations']
+        
+        self.stdout.write(f'\nTOTAL:')
+        self.stdout.write(f'  Objects Processed: {total_processed}')
+        self.stdout.write(f'  Objects Created: {total_created}')
+        self.stdout.write(f'  Accommodations Created: {total_accommodations}')
+        self.stdout.write(f'  Errors: {total_errors}')
+        
+        if total_errors > 0:
+            self.stdout.write(self.style.WARNING(f'\nCompleted with {total_errors} errors'))
+        else:
+            self.stdout.write(self.style.SUCCESS('\nImport completed successfully!'))

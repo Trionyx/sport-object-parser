@@ -80,43 +80,107 @@ AI_DAILY_BUDGET_USD=5.0
 REQUESTS_PER_MINUTE=60
 LOG_LEVEL=INFO
 
-## Minimal schema (illustrative)
-# Keep raw_json for future mapping; persist essential normalized fields.
-SportObject:
-  id: UUID
-  customer_id: str   # REQUIRED
+
+## Target schema (authoritative, use this instead of "Minimal schema")
+# Implement with Django ORM + DRF. Generate and apply initial migrations.
+
+Object:
+  id: UUID (PK, autogen)
+  legacy_id: int|null          # customer's original id; keep indexed
+  name: str!                   # required
+  slug: str(unique)
+  is_published: bool=true
+  description_html: text|null
+  description_text: text|null
+  website_url: url|null
+  geo_url: url|null
+  lat: decimal(9,6)|null       # index for geo
+  lng: decimal(9,6)|null       # index for geo
+  created_at: datetime(auto)
+  updated_at: datetime(auto)
+  notes: text|null
+
+LegacyObject:
+  legacy_id: int(PK)
+  legacy_uri: str|null
+  raw: jsonb!                  # full untouched legacy JSON
+  processing_step: int=0
+
+Address:
+  id: UUID(PK)
+  object: FK(Object, on_delete=CASCADE, indexed)
+  country: str!                # not null (empty string allowed if unknown)
+  city: str!
+  line1: str|null
+  postal_code: str|null
+  is_incomplete: bool=false
+
+Sport:
+  id: UUID(PK)
+  name: str(unique)!
+  federation: str|null
+
+ObjectSport:                    # many-to-many with extra field
+  object: FK(Object, CASCADE)
+  sport: FK(Sport, CASCADE)
+  category: choice(olympic, non_olympic, paralympic)
+  UNIQUE(object, sport, category)
+
+SportTotal:
+  id: UUID(PK)
+  object: FK(Object, CASCADE, indexed)
+  sport_label: str             # raw label from legacy (e.g. "Fencing (FIE)")
+  score: int=0
+  active: bool=true
+
+Contact:
+  id: UUID(PK)
+  object: FK(Object, CASCADE, indexed)
   name: str
-  country: str|null
-  city: str|null
-  type: str|null
-  seasonality: str|null
-  sports: list[str]  # normalized from strings like "Football (FIFA),Tennis (ITF)"
-  opening_hours: str|null
-  website: str|null
-  phone: str|null
-  email: str|null
-  provenance: [{source, external_id?, source_url?, fetched_at}]
-  raw_json: jsonb
+  title: str|null
+  phone: str|null              # validate if present
+  email: str|null              # validate if present
+  note: text|null
+  active: bool=true
 
-Accommodation:
-  id: UUID
-  customer_id: str
-  name: str|null
-  country: str|null
-  city: str|null
-  website: str|null
-  phone: str|null
-  email: str|null
-  raw_json: jsonb
+InfraDetail:
+  id: UUID(PK)
+  object: FK(Object, CASCADE, indexed)
+  key: str
+  value: str
 
-## Mapping hints (from the customer's sample)
-- Keep `id` → `customer_id` (string).
-- `pagetitle` → `name`
-- `Country` → `country`; `City` → `city`
-- `Type`, `Seasonality` → normalize to plain strings
-- `Olympic sports` / `Non-Olympic sports` / `Paralympic sports` → tokenize by comma to `sports[]`
-- `Site link`, `Contact managers`, `General information` (MIGX JSON), etc. → parse where clean; always keep original in `raw_json`
-- Many HTML fields (e.g., `content`, `Sports infrastructure`) → strip tags for text; store raw in `raw_json`
+LodgingLink:
+  id: UUID(PK)
+  object: FK(Object, CASCADE, indexed)
+  source: str="activeplanet"
+  external_id: str|null
+  url: url|null
+
+## Mapping & normalization rules (concise)
+- Keep the full legacy JSON in LegacyObject.raw (no loss).
+- Object.legacy_id mirrors LegacyObject.legacy_id for joins/search.
+- Strip HTML to fill description_text; keep description_html.
+- Parse lat/lng from "Page in Google maps" URL if present; validate ranges.
+- Address normalization: keep country/city non-null; set is_incomplete=true if line1/city/country missing.
+- Sports:
+  - Split "Olympic sports"/"Non-Olympic sports"/"Paralympic sports" by comma.
+  - Normalize name; federation = token in parentheses if present.
+  - Write to Sport (dedupe by name), link via ObjectSport with category.
+- Sport totals (MIGX): sum integer fields place_* → score; active flag from "active".
+- Contacts (MIGX): validate phone/email if present; active flag.
+- InfraDetail: store technical flags and parsed list-items from "Sports infrastructure".
+- Slug: use legacy alias if present else slugify(Object.name).
+- Indexes: add DB indexes for (lat), (lng), FK columns; unique for slug and sport name.
+
+## Implementation directives for Cursor
+- Create Django models under app `core` (src/core/).
+- Generate initial migrations; must apply with `python manage.py migrate`.
+- Use UUIDField(primary_key=True, default=uuid4) where specified.
+- Add `auto_now_add` / `auto_now` for created_at/updated_at.
+- Set on_delete=CASCADE for child relations.
+- Provide basic validators for URL/email/phone (simple regex for phone is OK).
+- Provide Meta indexes for geo (lat/lng) and FK fields.
+
 
 ## What to generate on request
 1) Project skeleton with Poetry & docker-compose.dev (Ubuntu-ready images).
