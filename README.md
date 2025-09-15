@@ -125,11 +125,48 @@ All errors follow a unified JSON schema:
 - Include `X-Request-ID` header for request correlation
 - Response includes same `X-Request-ID` for tracking
 
+## ETL Import (One-off Legacy Data Import)
+
+Import data from the legacy Active Planet API:
+
+```bash
+# Test connection and see data structure (dry run)
+python manage.py etl_run --max-objects 5 --dry-run --save-id-list
+
+# Import first 100 objects with 1 second delay
+python manage.py etl_run --max-objects 100 --delay 1.0 --save-id-list
+
+# Full import (all ~5000 objects) with 0.5s delay
+python manage.py etl_run --delay 0.5 --save-id-list
+
+# Resume from saved ID list
+python manage.py etl_run --id-list-file legacy_object_ids.json
+
+# Import with custom batch size
+python manage.py etl_run --batch-size 25 --delay 0.8
+```
+
+**ETL Features:**
+- Fetches full object list from `https://activeplanet.com/dbsync?list`
+- Imports individual objects from `?id={id}` endpoint
+- Automatically fetches linked accommodations from `?idhotel={id}` endpoint
+- Rate limiting to prevent API overload (configurable delay)
+- Saves ID list for reuse and resumption
+- Maps legacy data to normalized schema
+- Creates all related records (addresses, sports, contacts, infrastructure)
+
+**Data Mapped:**
+- Sport objects with Olympic/Non-Olympic/Paralympic sports
+- Contact managers from MIGX JSON data
+- Infrastructure details and lodging links
+- Coordinates from Google Maps URLs
+- Linked accommodations automatically imported
+
 ### Next steps (Step 1 scope)
 - Implement token auth middleware and rate limiting ✅
 - Add models/migrations for SportObject and Accommodation ✅
 - Basic CI/CD ✅
-- Customer ETL one-off import
+- Customer ETL one-off import ✅
 - RapidAPI enrichment client + caching
 - AI contact finder with cost logging and budget guard
 
