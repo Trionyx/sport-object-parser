@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 from django.core.management.base import BaseCommand, CommandError
 from django.core.validators import validate_email
 from django.db import transaction
+from django.utils.text import slugify
 
 from core.models import Object, LegacyObject, Address, Sport, ObjectSport, SportTotal, Contact, InfraDetail, LodgingLink
 from integrations.customer.etl_client import CustomerETLClient
@@ -161,9 +162,8 @@ class Command(BaseCommand):
                             stats['created'] += 1
                         stats['accommodations'] += accommodations_created
                     else:
-                        # Dry run - just validate mapping
-                        mapped = mapper.map_sport_object(obj_data)
-                        if mapped:
+                        # Dry run - just validate data structure
+                        if obj_data.get('pagetitle'):
                             stats['created'] += 1
                         
                 except Exception as e:
@@ -185,23 +185,22 @@ class Command(BaseCommand):
         if Object.objects.filter(legacy_id=legacy_id).exists():
             return False, 0
         
-        mapped_data = mapper.map_sport_object(obj_data)
         accommodations_created = 0
         
         with transaction.atomic():
-            # Create main object
+            # Create main object - map directly from legacy data
             obj = Object.objects.create(
                 legacy_id=legacy_id,
-                name=mapped_data['name'],
-                slug=mapped_data['slug'],
-                is_published=mapped_data['is_published'],
-                description_html=mapped_data['description_html'],
-                description_text=mapped_data['description_text'],
-                website_url=mapped_data['website_url'],
-                geo_url=mapped_data['geo_url'],
-                lat=mapped_data['lat'],
-                lng=mapped_data['lng'],
-                notes=mapped_data['notes']
+                name=obj_data.get('pagetitle', ''),
+                slug=obj_data.get('alias') or slugify(obj_data.get('pagetitle', '')),
+                is_published=obj_data.get('published', True),
+                description_html=obj_data.get('content'),
+                description_text=self._strip_html(obj_data.get('content', '')),
+                website_url=self._validate_url(obj_data.get('website')),
+                geo_url=self._validate_url(obj_data.get('google_maps_url')),
+                lat=self._extract_lat(obj_data),
+                lng=self._extract_lng(obj_data),
+                notes=obj_data.get('notes')
             )
             
             # Create legacy object record
@@ -414,6 +413,58 @@ class Command(BaseCommand):
             return url
         except Exception:
             return None
+    
+    def _strip_html(self, html: str) -> str:
+        """Strip HTML tags from text."""
+        if not html:
+            return ''
+        return re.sub(r'<[^>]+>', '', html).strip()
+    
+    def _extract_lat(self, obj_data: Dict[str, Any]) -> Optional[float]:
+        """Extract latitude from legacy data."""
+        # Try to extract from Google Maps URL if present
+        google_maps_url = obj_data.get('google_maps_url', '')
+        if google_maps_url:
+            patterns = [
+                r'@(-?\d+\.\d+),(-?\d+\.\d+)',
+                r'!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)',
+                r'll=(-?\d+\.\d+),(-?\d+\.\d+)'
+            ]
+            
+            for pattern in patterns:
+                match = re.search(pattern, google_maps_url)
+                if match:
+                    try:
+                        lat = float(match.group(1))
+                        if -90 <= lat <= 90:
+                            return lat
+                    except (ValueError, IndexError):
+                        continue
+        
+        return None
+    
+    def _extract_lng(self, obj_data: Dict[str, Any]) -> Optional[float]:
+        """Extract longitude from legacy data."""
+        # Try to extract from Google Maps URL if present
+        google_maps_url = obj_data.get('google_maps_url', '')
+        if google_maps_url:
+            patterns = [
+                r'@(-?\d+\.\d+),(-?\d+\.\d+)',
+                r'!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)',
+                r'll=(-?\d+\.\d+),(-?\d+\.\d+)'
+            ]
+            
+            for pattern in patterns:
+                match = re.search(pattern, google_maps_url)
+                if match:
+                    try:
+                        lng = float(match.group(2))
+                        if -180 <= lng <= 180:
+                            return lng
+                    except (ValueError, IndexError):
+                        continue
+        
+        return None
     
     def _print_summary(self, stats: Dict[str, int]):
         """Print import summary."""
