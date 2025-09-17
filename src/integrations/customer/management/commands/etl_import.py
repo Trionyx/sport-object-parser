@@ -56,6 +56,12 @@ class Command(BaseCommand):
             type=int,
             help='Maximum number of objects to process (for testing)'
         )
+        parser.add_argument(
+            '--offset',
+            type=int,
+            default=0,
+            help='Number of objects to skip from the beginning (default: 0)'
+        )
     
     def handle(self, *args, **options):
         batch_size = options['batch_size']
@@ -64,6 +70,7 @@ class Command(BaseCommand):
         save_id_list = options['save_id_list']
         id_list_file = options['id_list_file']
         max_objects = options['max_objects']
+        offset = options['offset']
         
         if dry_run:
             self.stdout.write(self.style.WARNING('DRY RUN MODE - No data will be saved'))
@@ -80,12 +87,12 @@ class Command(BaseCommand):
         
         try:
             # Get object ID list
-            object_ids = self._get_object_ids(client, id_list_file, save_id_list, max_objects)
+            object_ids = self._get_object_ids(client, id_list_file, save_id_list, max_objects, offset)
             
             if not object_ids:
                 raise CommandError('No object IDs found')
             
-            self.stdout.write(f'Found {len(object_ids)} objects to process')
+            self.stdout.write(f'Found {len(object_ids)} objects to process (offset: {offset})')
             
             # Process objects
             stats = self._import_objects(client, mapper, object_ids, batch_size, delay, dry_run)
@@ -97,7 +104,7 @@ class Command(BaseCommand):
             raise CommandError(f"ETL failed: {e}")
     
     def _get_object_ids(self, client: CustomerETLClient, id_list_file: str, 
-                       save_id_list: bool, max_objects: Optional[int]) -> List[int]:
+                       save_id_list: bool, max_objects: Optional[int], offset: int = 0) -> List[int]:
         """Get list of object IDs from legacy API."""
         # Try to load from file first
         if os.path.exists(id_list_file):
@@ -105,8 +112,19 @@ class Command(BaseCommand):
                 with open(id_list_file, 'r') as f:
                     cached_ids = json.load(f)
                     self.stdout.write(f'Loaded {len(cached_ids)} IDs from {id_list_file}')
+                    
+                    # Apply offset
+                    if offset > 0:
+                        if offset >= len(cached_ids):
+                            self.stdout.write(f'Offset {offset} is greater than available IDs ({len(cached_ids)})')
+                            return []
+                        cached_ids = cached_ids[offset:]
+                        self.stdout.write(f'Applied offset {offset}, {len(cached_ids)} IDs remaining')
+                    
+                    # Apply max_objects limit
                     if max_objects:
                         cached_ids = cached_ids[:max_objects]
+                    
                     return cached_ids
             except Exception as e:
                 self.stdout.write(f'Failed to load cached IDs: {e}')
@@ -118,6 +136,15 @@ class Command(BaseCommand):
             if not isinstance(object_ids, list):
                 raise CommandError('Invalid response format from legacy API')
             
+            # Apply offset
+            if offset > 0:
+                if offset >= len(object_ids):
+                    self.stdout.write(f'Offset {offset} is greater than available IDs ({len(object_ids)})')
+                    return []
+                object_ids = object_ids[offset:]
+                self.stdout.write(f'Applied offset {offset}, {len(object_ids)} IDs remaining')
+            
+            # Apply max_objects limit
             if max_objects:
                 object_ids = object_ids[:max_objects]
             
@@ -187,8 +214,9 @@ class Command(BaseCommand):
         # Check if already exists
         existing_object = Object.objects.filter(legacy_id=legacy_id).first()
         if existing_object:
-            self.stdout.write(f"SKIPPED: Object {legacy_id} already exists, checking accommodations...")
-            # Still try to create accommodations for existing objects
+            self.stdout.write(f"SKIPPED: Object {legacy_id} already exists, checking sports and accommodations...")
+            # Still try to create sports and accommodations for existing objects
+            self._create_sports_from_legacy(existing_object, obj_data)
             accommodations_created = self._create_lodging_links_and_accommodations(
                 existing_object, obj_data, client, delay
             )
@@ -272,24 +300,24 @@ class Command(BaseCommand):
                         self.stdout.write(f"  Creating sport: '{sport_name}' (category: {category})")
                         
                         # Create or get sport
-                        sport, created = Sport.objects.get_or_create(
+                        sport_obj, sport_created = Sport.objects.get_or_create(
                             name=sport_name,
                             defaults={'federation': federation}
                         )
                         
-                        if created:
+                        if sport_created:
                             self.stdout.write(f"    Created new sport: {sport_name}")
                         else:
                             self.stdout.write(f"    Using existing sport: {sport_name}")
                         
                         # Create object-sport relationship
-                        obj_sport, created = ObjectSport.objects.get_or_create(
+                        obj_sport, obj_sport_created = ObjectSport.objects.get_or_create(
                             object=obj,
-                            sport=sport,
+                            sport=sport_obj,
                             category=category
                         )
                         
-                        if created:
+                        if obj_sport_created:
                             self.stdout.write(f"    Created object-sport relationship")
                         else:
                             self.stdout.write(f"    Object-sport relationship already exists")

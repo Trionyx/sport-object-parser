@@ -137,6 +137,9 @@ docker compose -f ops/docker-compose.dev.yml exec web python manage.py etl_impor
 # Import first 100 objects with 1 second delay
 docker compose -f ops/docker-compose.dev.yml exec web python manage.py etl_import --max-objects 100 --delay 1.0 --save-id-list
 
+# Import next 100 objects (skip first 100)
+docker compose -f ops/docker-compose.dev.yml exec web python manage.py etl_import --max-objects 100 --offset 100 --delay 1.0
+
 # Full import (all ~5000 objects) with 0.5s delay
 docker compose -f ops/docker-compose.dev.yml exec web python manage.py etl_import --delay 0.5 --save-id-list
 ```
@@ -148,6 +151,9 @@ docker exec api python manage.py etl_import --max-objects 5 --dry-run --save-id-
 
 # Import first 100 objects with 1 second delay
 docker exec api python manage.py etl_import --max-objects 100 --delay 1.0 --save-id-list
+
+# Import next 100 objects (skip first 100)
+docker exec api python manage.py etl_import --max-objects 100 --offset 100 --delay 1.0
 
 # Full import (all ~5000 objects) with 0.5s delay
 docker exec api python manage.py etl_import --delay 0.5 --save-id-list
