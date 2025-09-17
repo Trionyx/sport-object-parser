@@ -21,6 +21,7 @@ INSTALLED_APPS = [
     "core",
     "domain.sports",
     "domain.accommodations",
+    "integrations.customer",
 ]
 
 MIDDLEWARE = [

@@ -127,23 +127,48 @@ All errors follow a unified JSON schema:
 
 ## ETL Import (One-off Legacy Data Import)
 
-Import data from the legacy Active Planet API:
+Import data from the legacy Active Planet API. **Run these commands inside the Docker container:**
 
+### Development (local Docker)
 ```bash
 # Test connection and see data structure (dry run)
-python manage.py etl_run --max-objects 5 --dry-run --save-id-list
+docker compose -f ops/docker-compose.dev.yml exec web python manage.py etl_import --max-objects 5 --dry-run --save-id-list
 
 # Import first 100 objects with 1 second delay
-python manage.py etl_run --max-objects 100 --delay 1.0 --save-id-list
+docker compose -f ops/docker-compose.dev.yml exec web python manage.py etl_import --max-objects 100 --delay 1.0 --save-id-list
 
 # Full import (all ~5000 objects) with 0.5s delay
-python manage.py etl_run --delay 0.5 --save-id-list
+docker compose -f ops/docker-compose.dev.yml exec web python manage.py etl_import --delay 0.5 --save-id-list
+```
+
+### Production (server)
+```bash
+# Test connection and see data structure (dry run)
+docker exec api python manage.py etl_import --max-objects 5 --dry-run --save-id-list
+
+# Import first 100 objects with 1 second delay
+docker exec api python manage.py etl_import --max-objects 100 --delay 1.0 --save-id-list
+
+# Full import (all ~5000 objects) with 0.5s delay
+docker exec api python manage.py etl_import --delay 0.5 --save-id-list
 
 # Resume from saved ID list
-python manage.py etl_run --id-list-file legacy_object_ids.json
+docker exec api python manage.py etl_import --id-list-file /tmp/legacy_object_ids.json
 
 # Import with custom batch size
-python manage.py etl_run --batch-size 25 --delay 0.8
+docker exec api python manage.py etl_import --batch-size 25 --delay 0.8
+```
+
+### Other useful commands
+```bash
+# Check Django status
+docker exec api python manage.py check
+
+# View migrations status
+docker exec api python manage.py showmigrations
+
+# Django shell for debugging
+docker exec api python manage.py shell
 ```
 
 **ETL Features:**
