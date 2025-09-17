@@ -12,7 +12,8 @@ from django.core.validators import validate_email
 from django.db import transaction
 from django.utils.text import slugify
 
-from core.models import Object, LegacyObject, Address, Sport, ObjectSport, SportTotal, Contact, InfraDetail, LodgingLink
+from core.models import Object, LegacyObject, Address, ObjectSport, SportTotal, Contact, InfraDetail, LodgingLink
+from core.models import Sport as SportModel
 from integrations.customer.etl_client import CustomerETLClient
 from integrations.customer.mappers import LegacyDataMapper
 
@@ -300,7 +301,7 @@ class Command(BaseCommand):
                         self.stdout.write(f"  Creating sport: '{sport_name}' (category: {category})")
                         
                         # Create or get sport
-                        sport_obj, sport_created = Sport.objects.get_or_create(
+                        sport_obj, sport_created = SportModel.objects.get_or_create(
                             name=sport_name,
                             defaults={'federation': federation}
                         )
