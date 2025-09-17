@@ -12,8 +12,8 @@ from django.core.validators import validate_email
 from django.db import transaction
 
 from core.models import Object, LegacyObject, Address, Sport, ObjectSport, SportTotal, Contact, InfraDetail, LodgingLink
-from .etl_client import CustomerETLClient
-from .mappers import LegacyDataMapper
+from integrations.customer.etl_client import CustomerETLClient
+from integrations.customer.mappers import LegacyDataMapper
 
 logger = logging.getLogger(__name__)
 
