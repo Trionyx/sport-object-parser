@@ -148,6 +148,7 @@ class Command(BaseCommand):
             for obj_id in batch_ids:
                 try:
                     stats['processed'] += 1
+                    self.stdout.write(f"Processing object {obj_id}...")
                     
                     # Add delay between requests
                     if delay > 0:
@@ -183,6 +184,7 @@ class Command(BaseCommand):
         
         # Check if already exists
         if Object.objects.filter(legacy_id=legacy_id).exists():
+            self.stdout.write(f"SKIPPED: Object {legacy_id} already exists in database")
             return False, 0
         
         accommodations_created = 0
@@ -234,6 +236,7 @@ class Command(BaseCommand):
                 obj, obj_data, client, delay
             )
         
+        self.stdout.write(f"SUCCESS: Created object {legacy_id} - {obj.name}")
         return True, accommodations_created
     
     def _create_sports_from_legacy(self, obj: Object, obj_data: Dict[str, Any]):
@@ -259,19 +262,33 @@ class Command(BaseCommand):
                                 federation = match.group(1)
                                 sport_name = sport_name.replace(f'({federation})', '').strip()
                         
+                        self.stdout.write(f"  Creating sport: '{sport_name}' (category: {category})")
+                        
                         # Create or get sport
-                        sport, _ = Sport.objects.get_or_create(
+                        sport, created = Sport.objects.get_or_create(
                             name=sport_name,
                             defaults={'federation': federation}
                         )
                         
+                        if created:
+                            self.stdout.write(f"    Created new sport: {sport_name}")
+                        else:
+                            self.stdout.write(f"    Using existing sport: {sport_name}")
+                        
                         # Create object-sport relationship
-                        ObjectSport.objects.get_or_create(
+                        obj_sport, created = ObjectSport.objects.get_or_create(
                             object=obj,
                             sport=sport,
                             category=category
                         )
+                        
+                        if created:
+                            self.stdout.write(f"    Created object-sport relationship")
+                        else:
+                            self.stdout.write(f"    Object-sport relationship already exists")
+                            
                     except Exception as e:
+                        self.stdout.write(f"    ERROR creating sport '{sport_name}': {e}")
                         logger.error(f"Error creating sport '{sport_name}' for object {obj.legacy_id}: {e}")
                         # Continue with other sports
                         continue
@@ -328,15 +345,22 @@ class Command(BaseCommand):
                     if match:
                         hotel_id = int(match.group(1))
                         
-                        # Create lodging link
-                        LodgingLink.objects.create(
+                        # Check if lodging link already exists
+                        lodging_link, created = LodgingLink.objects.get_or_create(
                             object=obj,
-                            source='activeplanet',
                             external_id=str(hotel_id),
-                            url=url
+                            defaults={
+                                'source': 'activeplanet',
+                                'url': url
+                            }
                         )
                         
-                        # Fetch and create accommodation
+                        if created:
+                            self.stdout.write(f"  Created lodging link for hotel {hotel_id}")
+                        else:
+                            self.stdout.write(f"  Lodging link for hotel {hotel_id} already exists")
+                        
+                        # Fetch and create accommodation (always try, even if lodging link exists)
                         try:
                             if delay > 0:
                                 time.sleep(delay)
@@ -344,8 +368,12 @@ class Command(BaseCommand):
                             acc_data = client.get_accommodation_by_id(hotel_id)
                             if self._create_accommodation(acc_data):
                                 accommodations_created += 1
+                                self.stdout.write(f"  Created accommodation {hotel_id}")
+                            else:
+                                self.stdout.write(f"  Accommodation {hotel_id} already exists")
                                 
                         except Exception as e:
+                            self.stdout.write(f"  ERROR fetching accommodation {hotel_id}: {e}")
                             logger.warning(f"Failed to fetch accommodation {hotel_id}: {e}")
         
         return accommodations_created
@@ -358,29 +386,39 @@ class Command(BaseCommand):
         if LegacyObject.objects.filter(legacy_id=legacy_id).exists():
             return False
         
-        with transaction.atomic():
-            # Create accommodation (using our existing model)
-            from domain.accommodations.models import Accommodation
-            accommodation = Accommodation.objects.create(
-                customer_id=str(legacy_id),
-                name=acc_data.get('pagetitle', ''),
-                country=acc_data.get('Country', ''),
-                city=acc_data.get('City', ''),
-                website=self._validate_url(acc_data.get('Site link')),
-                phone=self._validate_phone(acc_data.get('tel')),
-                email=self._validate_email(acc_data.get('email')),
-                raw_json=acc_data
-            )
-            
-            # Create legacy object record
-            LegacyObject.objects.create(
-                legacy_id=legacy_id,
-                legacy_uri=acc_data.get('uri'),
-                raw=acc_data,
-                processing_step=1
-            )
-        
-        return True
+        try:
+            with transaction.atomic():
+                # Create accommodation (using our existing model)
+                from domain.accommodations.models import Accommodation
+                accommodation, created = Accommodation.objects.get_or_create(
+                    customer_id=str(legacy_id),
+                    defaults={
+                        'name': acc_data.get('pagetitle', ''),
+                        'country': acc_data.get('Country', ''),
+                        'city': acc_data.get('City', ''),
+                        'website': self._validate_url(acc_data.get('Site link')),
+                        'phone': self._validate_phone(acc_data.get('tel')),
+                        'email': self._validate_email(acc_data.get('email')),
+                        'raw_json': acc_data
+                    }
+                )
+                
+                if created:
+                    # Create legacy object record only for new accommodations
+                    LegacyObject.objects.create(
+                        legacy_id=legacy_id,
+                        legacy_uri=acc_data.get('uri'),
+                        raw=acc_data,
+                        processing_step=1
+                    )
+                    return True
+                else:
+                    return False
+                    
+        except Exception as e:
+            self.stdout.write(f"    ERROR creating accommodation {legacy_id}: {e}")
+            logger.error(f"Error creating accommodation {legacy_id}: {e}")
+            return False
     
     def _validate_phone(self, phone: str) -> Optional[str]:
         """Validate and return phone if valid."""
