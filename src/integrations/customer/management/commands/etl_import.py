@@ -162,6 +162,8 @@ class Command(BaseCommand):
                         if created:
                             stats['created'] += 1
                         stats['accommodations'] += accommodations_created
+                        if accommodations_created > 0:
+                            self.stdout.write(f"  Created {accommodations_created} accommodations for object {obj_id}")
                     else:
                         # Dry run - just validate data structure
                         if obj_data.get('pagetitle'):
@@ -183,9 +185,14 @@ class Command(BaseCommand):
         legacy_id = obj_data.get('id')
         
         # Check if already exists
-        if Object.objects.filter(legacy_id=legacy_id).exists():
-            self.stdout.write(f"SKIPPED: Object {legacy_id} already exists in database")
-            return False, 0
+        existing_object = Object.objects.filter(legacy_id=legacy_id).first()
+        if existing_object:
+            self.stdout.write(f"SKIPPED: Object {legacy_id} already exists, checking accommodations...")
+            # Still try to create accommodations for existing objects
+            accommodations_created = self._create_lodging_links_and_accommodations(
+                existing_object, obj_data, client, delay
+            )
+            return False, accommodations_created
         
         accommodations_created = 0
         
