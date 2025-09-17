@@ -221,8 +221,7 @@ class Command(BaseCommand):
             )
             
             # Create sports from Olympic/Non-Olympic/Paralympic fields
-            # Temporarily disabled to isolate ManyToMany error
-            # self._create_sports_from_legacy(obj, obj_data)
+            self._create_sports_from_legacy(obj, obj_data)
             
             # Create contacts from MIGX data
             self._create_contacts_from_legacy(obj, obj_data)
