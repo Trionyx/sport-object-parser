@@ -221,7 +221,8 @@ class Command(BaseCommand):
             )
             
             # Create sports from Olympic/Non-Olympic/Paralympic fields
-            self._create_sports_from_legacy(obj, obj_data)
+            # Temporarily disabled to isolate ManyToMany error
+            # self._create_sports_from_legacy(obj, obj_data)
             
             # Create contacts from MIGX data
             self._create_contacts_from_legacy(obj, obj_data)
@@ -250,26 +251,31 @@ class Command(BaseCommand):
                 sports_list = [s.strip() for s in sports_text.split(',') if s.strip()]
                 
                 for sport_name in sports_list:
-                    # Extract federation from parentheses
-                    federation = None
-                    if '(' in sport_name and ')' in sport_name:
-                        match = re.search(r'\(([^)]+)\)', sport_name)
-                        if match:
-                            federation = match.group(1)
-                            sport_name = sport_name.replace(f'({federation})', '').strip()
-                    
-                    # Create or get sport
-                    sport, _ = Sport.objects.get_or_create(
-                        name=sport_name,
-                        defaults={'federation': federation}
-                    )
-                    
-                    # Create object-sport relationship
-                    ObjectSport.objects.get_or_create(
-                        object=obj,
-                        sport=sport,
-                        category=category
-                    )
+                    try:
+                        # Extract federation from parentheses
+                        federation = None
+                        if '(' in sport_name and ')' in sport_name:
+                            match = re.search(r'\(([^)]+)\)', sport_name)
+                            if match:
+                                federation = match.group(1)
+                                sport_name = sport_name.replace(f'({federation})', '').strip()
+                        
+                        # Create or get sport
+                        sport, _ = Sport.objects.get_or_create(
+                            name=sport_name,
+                            defaults={'federation': federation}
+                        )
+                        
+                        # Create object-sport relationship
+                        ObjectSport.objects.get_or_create(
+                            object=obj,
+                            sport=sport,
+                            category=category
+                        )
+                    except Exception as e:
+                        logger.error(f"Error creating sport '{sport_name}' for object {obj.legacy_id}: {e}")
+                        # Continue with other sports
+                        continue
     
     def _create_contacts_from_legacy(self, obj: Object, obj_data: Dict[str, Any]):
         """Create contacts from MIGX Contact managers field."""
