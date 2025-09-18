@@ -13,7 +13,7 @@ from django.db import transaction
 from django.utils.text import slugify
 
 from core.models import Object, LegacyObject, Address, ObjectSport, SportTotal, Contact, InfraDetail, LodgingLink
-from core.models import Sport as SportModel
+from core import models as core_models
 from integrations.customer.etl_client import CustomerETLClient
 from integrations.customer.mappers import LegacyDataMapper
 
@@ -300,15 +300,20 @@ class Command(BaseCommand):
                         
                         self.stdout.write(f"  Creating sport: '{sport_name}' (category: {category})")
                         
-                        # Debug: Check what SportModel actually is
-                        self.stdout.write(f"    DEBUG: SportModel = {SportModel}")
-                        self.stdout.write(f"    DEBUG: SportModel.objects = {SportModel.objects}")
-                        
-                        # Create or get sport
-                        sport_obj, sport_created = SportModel.objects.get_or_create(
-                            name=sport_name,
-                            defaults={'federation': federation}
-                        )
+                        # Create or get sport using the related manager
+                        # Handle potential duplicates by using get() first
+                        try:
+                            sport_obj = obj.sports.get(name=sport_name)
+                            sport_created = False
+                        except obj.sports.model.DoesNotExist:
+                            sport_obj, sport_created = obj.sports.create(
+                                name=sport_name,
+                                federation=federation
+                            )
+                        except obj.sports.model.MultipleObjectsReturned:
+                            # Handle duplicates by taking the first one
+                            sport_obj = obj.sports.filter(name=sport_name).first()
+                            sport_created = False
                         
                         if sport_created:
                             self.stdout.write(f"    Created new sport: {sport_name}")
