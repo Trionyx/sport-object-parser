@@ -300,25 +300,19 @@ class Command(BaseCommand):
                         
                         self.stdout.write(f"  Creating sport: '{sport_name}' (category: {category})")
                         
-                        # Create or get sport using the related manager
-                        # Handle potential duplicates by using get() first
-                        try:
-                            sport_obj = obj.sports.get(name=sport_name)
-                            sport_created = False
-                        except obj.sports.model.DoesNotExist:
-                            sport_obj, sport_created = obj.sports.create(
-                                name=sport_name,
-                                federation=federation
-                            )
-                        except obj.sports.model.MultipleObjectsReturned:
-                            # Handle duplicates by taking the first one
-                            sport_obj = obj.sports.filter(name=sport_name).first()
-                            sport_created = False
+                        # Create or get sport using the Sport model directly
+                        sport_obj, sport_created = core_models.Sport.objects.get_or_create(
+                            name=sport_name,
+                            defaults={'federation': federation}
+                        )
                         
                         if sport_created:
                             self.stdout.write(f"    Created new sport: {sport_name}")
                         else:
                             self.stdout.write(f"    Using existing sport: {sport_name}")
+                        
+                        # Add sport to object's sports relationship
+                        obj.sports.add(sport_obj)
                         
                         # Create object-sport relationship using the through model
                         obj_sport, obj_sport_created = ObjectSport.objects.get_or_create(
