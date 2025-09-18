@@ -300,6 +300,10 @@ class Command(BaseCommand):
                         
                         self.stdout.write(f"  Creating sport: '{sport_name}' (category: {category})")
                         
+                        # Debug: Check what SportModel actually is
+                        self.stdout.write(f"    DEBUG: SportModel = {SportModel}")
+                        self.stdout.write(f"    DEBUG: SportModel.objects = {SportModel.objects}")
+                        
                         # Create or get sport
                         sport_obj, sport_created = SportModel.objects.get_or_create(
                             name=sport_name,
@@ -311,7 +315,7 @@ class Command(BaseCommand):
                         else:
                             self.stdout.write(f"    Using existing sport: {sport_name}")
                         
-                        # Create object-sport relationship
+                        # Create object-sport relationship using the through model
                         obj_sport, obj_sport_created = ObjectSport.objects.get_or_create(
                             object=obj,
                             sport=sport_obj,
