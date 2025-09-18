@@ -166,7 +166,14 @@ class Command(BaseCommand):
         """Import objects from legacy API."""
         self.stdout.write('Starting objects import...')
         
-        stats = {'processed': 0, 'created': 0, 'errors': 0, 'accommodations': 0}
+        stats = {
+            'processed': 0,
+            'created': 0,
+            'errors': 0,
+            'skipped_existing': 0,
+            'accommodations': 0,
+            'accommodations_skipped_empty': 0,
+        }
         
         # Process in batches
         for i in range(0, len(object_ids), batch_size):
@@ -186,10 +193,13 @@ class Command(BaseCommand):
                     obj_data = client.get_sport_object_by_id(obj_id)
                     
                     if not dry_run:
-                        created, accommodations_created = self._create_sport_object(obj_data, mapper, client, delay)
+                        created, accommodations_created, accommodations_skipped_empty = self._create_sport_object(obj_data, mapper, client, delay)
                         if created:
                             stats['created'] += 1
+                        else:
+                            stats['skipped_existing'] += 1
                         stats['accommodations'] += accommodations_created
+                        stats['accommodations_skipped_empty'] += accommodations_skipped_empty
                         if accommodations_created > 0:
                             self.stdout.write(f"  Created {accommodations_created} accommodations for object {obj_id}")
                     else:
@@ -208,7 +218,7 @@ class Command(BaseCommand):
     
     
     def _create_sport_object(self, obj_data: Dict[str, Any], mapper: LegacyDataMapper, 
-                           client: CustomerETLClient, delay: float) -> tuple[bool, int]:
+                           client: CustomerETLClient, delay: float) -> tuple[bool, int, int]:
         """Create sport object and related records, including linked accommodations."""
         legacy_id = obj_data.get('id')
         
@@ -218,10 +228,10 @@ class Command(BaseCommand):
             self.stdout.write(f"SKIPPED: Object {legacy_id} already exists, checking sports and accommodations...")
             # Still try to create sports and accommodations for existing objects
             self._create_sports_from_legacy(existing_object, obj_data)
-            accommodations_created = self._create_lodging_links_and_accommodations(
+            accommodations_created, accommodations_skipped_empty = self._create_lodging_links_and_accommodations(
                 existing_object, obj_data, client, delay
             )
-            return False, accommodations_created
+            return False, accommodations_created, accommodations_skipped_empty
         
         accommodations_created = 0
         
@@ -268,12 +278,12 @@ class Command(BaseCommand):
             self._create_infra_details_from_legacy(obj, obj_data)
             
             # Create lodging links and fetch accommodations
-            accommodations_created = self._create_lodging_links_and_accommodations(
+            accommodations_created, accommodations_skipped_empty = self._create_lodging_links_and_accommodations(
                 obj, obj_data, client, delay
             )
         
         self.stdout.write(f"SUCCESS: Created object {legacy_id} - {obj.name}")
-        return True, accommodations_created
+        return True, accommodations_created, accommodations_skipped_empty
     
     def _create_sports_from_legacy(self, obj: Object, obj_data: Dict[str, Any]):
         """Create sports from legacy Olympic/Non-Olympic/Paralympic fields."""
@@ -377,9 +387,12 @@ class Command(BaseCommand):
                 )
     
     def _create_lodging_links_and_accommodations(self, obj: Object, obj_data: Dict[str, Any],
-                                               client: CustomerETLClient, delay: float) -> int:
-        """Create lodging links and fetch linked accommodations."""
+                                               client: CustomerETLClient, delay: float) -> tuple[int, int]:
+        """Create lodging links and fetch linked accommodations.
+        Returns (accommodations_created, accommodations_skipped_empty)
+        """
         accommodations_created = 0
+        accommodations_skipped_empty = 0
         lodging_urls = obj_data.get('Lodging objects', [])
         
         if isinstance(lodging_urls, list):
@@ -410,8 +423,34 @@ class Command(BaseCommand):
                         try:
                             if delay > 0:
                                 time.sleep(delay)
-                            
-                            acc_data = client.get_accommodation_by_id(hotel_id)
+
+                            acc_raw = client.get_accommodation_by_id(hotel_id)
+                            acc_data = self._normalize_accommodation_data(acc_raw)
+                            if not acc_data:
+                                # Soft skip: empty payload / unsupported format
+                                accommodations_skipped_empty += 1
+                                # Emit richer diagnostics and persist a small sample for analysis
+                                preview = None
+                                try:
+                                    if isinstance(acc_raw, (dict, list)):
+                                        preview = json.dumps(acc_raw[:2] if isinstance(acc_raw, list) else acc_raw, ensure_ascii=False)[:800]
+                                    elif isinstance(acc_raw, str):
+                                        preview = acc_raw[:800]
+                                except Exception:
+                                    preview = str(type(acc_raw))
+                                self.stdout.write(f"  Skipped accommodation {hotel_id}: no data (payload type {type(acc_raw)})")
+                                if preview:
+                                    self.stdout.write(f"    DEBUG preview: {preview}")
+                                try:
+                                    dump_path = f"/tmp/acc_{hotel_id}.json"
+                                    with open(dump_path, "w", encoding="utf-8") as f:
+                                        f.write(preview or f"<unserializable {type(acc_raw)}>\n")
+                                    self.stdout.write(f"    DEBUG saved payload preview to {dump_path}")
+                                except Exception:
+                                    pass
+                                logger.info(f"Accommodation {hotel_id} skipped: empty or unsupported payload {type(acc_raw)}")
+                                continue
+
                             if self._create_accommodation(acc_data):
                                 accommodations_created += 1
                                 self.stdout.write(f"  Created accommodation {hotel_id}")
@@ -422,7 +461,7 @@ class Command(BaseCommand):
                             self.stdout.write(f"  ERROR fetching accommodation {hotel_id}: {e}")
                             logger.warning(f"Failed to fetch accommodation {hotel_id}: {e}")
         
-        return accommodations_created
+        return accommodations_created, accommodations_skipped_empty
     
     def _create_accommodation(self, acc_data: Dict[str, Any]) -> bool:
         """Create accommodation record."""
@@ -432,6 +471,43 @@ class Command(BaseCommand):
         if LegacyObject.objects.filter(legacy_id=legacy_id).exists():
             return False
         
+    def _normalize_accommodation_data(self, acc_raw: Any) -> Optional[Dict[str, Any]]:
+        """Normalize accommodation API response to a dict.
+        Accepts dict directly, list with first dict element, or JSON string payloads.
+        Returns None if cannot normalize.
+        """
+        try:
+            # If already dict
+            if isinstance(acc_raw, dict):
+                return acc_raw
+            # If list, scan items; accept first dict; or try to parse string items
+            if isinstance(acc_raw, list):
+                for item in acc_raw:
+                    if isinstance(item, dict):
+                        return item
+                    if isinstance(item, str):
+                        try:
+                            parsed_item = json.loads(item)
+                            if isinstance(parsed_item, dict):
+                                return parsed_item
+                        except Exception:
+                            continue
+                    if isinstance(item, list):
+                        nested = self._normalize_accommodation_data(item)
+                        if isinstance(nested, dict):
+                            return nested
+                return None
+            # If string, try to parse JSON
+            if isinstance(acc_raw, str):
+                try:
+                    parsed = json.loads(acc_raw)
+                except Exception:
+                    return None
+                return self._normalize_accommodation_data(parsed)
+            return None
+        except Exception:
+            return None
+
         try:
             with transaction.atomic():
                 # Create accommodation (using our existing model)
@@ -581,20 +657,26 @@ class Command(BaseCommand):
         self.stdout.write(f'\nSport Objects:')
         self.stdout.write(f'  Processed: {stats["processed"]}')
         self.stdout.write(f'  Created: {stats["created"]}')
+        self.stdout.write(f'  Skipped (already exist): {stats["skipped_existing"]}')
         self.stdout.write(f'  Errors: {stats["errors"]}')
         
         self.stdout.write(f'\nAccommodations:')
         self.stdout.write(f'  Created: {stats["accommodations"]}')
+        self.stdout.write(f'  Skipped (no data): {stats["accommodations_skipped_empty"]}')
         
         total_processed = stats['processed']
         total_created = stats['created']
         total_errors = stats['errors']
         total_accommodations = stats['accommodations']
+        total_accommodations_skipped = stats['accommodations_skipped_empty']
+        total_skipped_existing = stats['skipped_existing']
         
         self.stdout.write(f'\nTOTAL:')
         self.stdout.write(f'  Objects Processed: {total_processed}')
         self.stdout.write(f'  Objects Created: {total_created}')
+        self.stdout.write(f'  Objects Skipped (already exist): {total_skipped_existing}')
         self.stdout.write(f'  Accommodations Created: {total_accommodations}')
+        self.stdout.write(f'  Accommodations Skipped (no data): {total_accommodations_skipped}')
         self.stdout.write(f'  Errors: {total_errors}')
         
         if total_errors > 0:
