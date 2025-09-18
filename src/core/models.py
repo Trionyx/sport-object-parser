@@ -22,7 +22,7 @@ class Object(models.Model):
     notes = models.TextField(null=True, blank=True)
 
     sports = models.ManyToManyField(
-        "Sport", through="ObjectSport", related_name="objects", blank=True
+        "Sport", through="ObjectSport", related_name="objects_rel", blank=True
     )
 
     class Meta:

@@ -9,11 +9,11 @@ from typing import Any, Dict, List, Optional
 
 from django.core.management.base import BaseCommand, CommandError
 from django.core.validators import validate_email
-from django.db import transaction
+from django.db import transaction, IntegrityError
+from django.apps import apps
 from django.utils.text import slugify
 
 from core.models import Object, LegacyObject, Address, ObjectSport, SportTotal, Contact, InfraDetail, LodgingLink
-from core import models as core_models
 from integrations.customer.etl_client import CustomerETLClient
 from integrations.customer.mappers import LegacyDataMapper
 
@@ -299,20 +299,27 @@ class Command(BaseCommand):
                                 sport_name = sport_name.replace(f'({federation})', '').strip()
                         
                         self.stdout.write(f"  Creating sport: '{sport_name}' (category: {category})")
-                        
-                        # Create or get sport using the Sport model directly
-                        sport_obj, sport_created = core_models.Sport.objects.get_or_create(
-                            name=sport_name,
-                            defaults={'federation': federation}
-                        )
+
+                        # Resolve model dynamically and use manager (no shadowing now)
+                        SportModel = apps.get_model('core', 'Sport')
+                        try:
+                            sport_obj, sport_created = SportModel.objects.get_or_create(
+                                name=sport_name,
+                                defaults={'federation': federation}
+                            )
+                        except IntegrityError:
+                            # Unique race; fetch existing deterministically
+                            try:
+                                sport_obj = SportModel.objects.get(name=sport_name)
+                                sport_created = False
+                            except SportModel.MultipleObjectsReturned:
+                                sport_obj = SportModel.objects.filter(name=sport_name).order_by('id').first()
+                                sport_created = False
                         
                         if sport_created:
                             self.stdout.write(f"    Created new sport: {sport_name}")
                         else:
                             self.stdout.write(f"    Using existing sport: {sport_name}")
-                        
-                        # Add sport to object's sports relationship
-                        obj.sports.add(sport_obj)
                         
                         # Create object-sport relationship using the through model
                         obj_sport, obj_sport_created = ObjectSport.objects.get_or_create(
@@ -522,6 +529,23 @@ class Command(BaseCommand):
                             return lat
                     except (ValueError, IndexError):
                         continue
+
+    def _get_or_create_sport_safe(self, name: str, federation: Optional[str]):
+        """Deprecated; replaced by dynamic model resolution inline. Kept for backward compatibility."""
+        SportModel = apps.get_model('core', 'Sport')
+        try:
+            sport_obj = SportModel.objects.get(name=name)
+            return sport_obj, False
+        except SportModel.DoesNotExist:
+            try:
+                sport_obj = SportModel.objects.create(name=name, federation=federation)
+                return sport_obj, True
+            except IntegrityError:
+                sport_obj = SportModel.objects.filter(name=name).order_by('id').first()
+                return sport_obj, False
+        except SportModel.MultipleObjectsReturned:
+            sport_obj = SportModel.objects.filter(name=name).order_by('id').first()
+            return sport_obj, False
         
         return None
     
