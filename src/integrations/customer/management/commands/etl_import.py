@@ -429,25 +429,18 @@ class Command(BaseCommand):
                             if not acc_data:
                                 # Soft skip: empty payload / unsupported format
                                 accommodations_skipped_empty += 1
-                                # Emit richer diagnostics and persist a small sample for analysis
-                                preview = None
+                                # Emit concise diagnostics only
                                 try:
+                                    preview = None
                                     if isinstance(acc_raw, (dict, list)):
-                                        preview = json.dumps(acc_raw[:2] if isinstance(acc_raw, list) else acc_raw, ensure_ascii=False)[:800]
+                                        preview = json.dumps(acc_raw[:2] if isinstance(acc_raw, list) else acc_raw, ensure_ascii=False)[:400]
                                     elif isinstance(acc_raw, str):
-                                        preview = acc_raw[:800]
+                                        preview = acc_raw[:400]
                                 except Exception:
-                                    preview = str(type(acc_raw))
+                                    preview = None
                                 self.stdout.write(f"  Skipped accommodation {hotel_id}: no data (payload type {type(acc_raw)})")
                                 if preview:
                                     self.stdout.write(f"    DEBUG preview: {preview}")
-                                try:
-                                    dump_path = f"/tmp/acc_{hotel_id}.json"
-                                    with open(dump_path, "w", encoding="utf-8") as f:
-                                        f.write(preview or f"<unserializable {type(acc_raw)}>\n")
-                                    self.stdout.write(f"    DEBUG saved payload preview to {dump_path}")
-                                except Exception:
-                                    pass
                                 logger.info(f"Accommodation {hotel_id} skipped: empty or unsupported payload {type(acc_raw)}")
                                 continue
 
