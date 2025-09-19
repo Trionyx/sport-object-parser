@@ -237,10 +237,17 @@ class Command(BaseCommand):
         
         with transaction.atomic():
             # Create main object - map directly from legacy data
+            slug_value = self._generate_unique_slug(
+                name=obj_data.get('pagetitle', ''),
+                alias=obj_data.get('alias'),
+                city=obj_data.get('City', ''),
+                legacy_id=legacy_id,
+            )
+
             obj = Object.objects.create(
                 legacy_id=legacy_id,
                 name=obj_data.get('pagetitle', ''),
-                slug=obj_data.get('alias') or slugify(obj_data.get('pagetitle', '')),
+                slug=slug_value,
                 is_published=obj_data.get('published', True),
                 description_html=obj_data.get('content'),
                 description_text=self._strip_html(obj_data.get('content', '')),
@@ -676,3 +683,54 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING(f'\nCompleted with {total_errors} errors'))
         else:
             self.stdout.write(self.style.SUCCESS('\nImport completed successfully!'))
+
+    # ---------------------------------------------------------
+    # Slug utilities
+    # ---------------------------------------------------------
+    def _slugify_and_trim(self, value: str, max_length: int = 255) -> str:
+        """Slugify a value and trim to max_length, stripping trailing dashes."""
+        if not value:
+            return ''
+        s = slugify(value)
+        return s[:max_length].strip('-')
+
+    def _generate_unique_slug(self, name: str, alias: Optional[str], city: Optional[str], legacy_id: Optional[int]) -> str:
+        """Generate a conflict-safe slug.
+        Tries alias → slug(name) → slug(name-city) → slug(name-legacy_id) → slug(name-legacy_id-N)
+        """
+        # Base candidate
+        base = alias or self._slugify_and_trim(name)
+        if not base:
+            base = f"obj-{legacy_id}" if legacy_id is not None else "object"
+
+        def exists(slug: str) -> bool:
+            return Object.objects.filter(slug=slug).exists()
+
+        # 1) Base
+        candidate = self._slugify_and_trim(base)
+        if not exists(candidate):
+            return candidate
+
+        # 2) With city
+        city_slug = self._slugify_and_trim(city) if city else ''
+        if city_slug:
+            candidate = self._slugify_and_trim(f"{base}-{city_slug}")
+            if not exists(candidate):
+                return candidate
+
+        # 3) With legacy id
+        if legacy_id is not None:
+            candidate = self._slugify_and_trim(f"{base}-{legacy_id}")
+            if not exists(candidate):
+                return candidate
+
+        # 4) With numeric suffix to guarantee uniqueness
+        suffix = 2
+        while True:
+            if legacy_id is not None:
+                candidate = self._slugify_and_trim(f"{base}-{legacy_id}-{suffix}")
+            else:
+                candidate = self._slugify_and_trim(f"{base}-{suffix}")
+            if not exists(candidate):
+                return candidate
+            suffix += 1
