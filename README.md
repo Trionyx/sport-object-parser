@@ -218,6 +218,72 @@ docker exec api python manage.py shell
 - Coordinates from Google Maps URLs
 - Linked accommodations automatically imported
 
+## Database Backups and Restore Guide
+
+We keep local backups of the **Active Planet** PostgreSQL database.  
+There are two backup sources available on the server:
+
+1. **Automated daily backups (cron job):**  
+   Stored in `/var/lib/postgresql/data/backup_active_planet_YYYY-MM-DD.dump`  
+   (retained for 14 days).
+
+2. **Manual snapshot (one-off backup):**  
+   Stored in `/opt/backup/backup_active_planet_YYYY-MM-DD.dump`  
+   (created right after the legacy import).
+
+---
+
+### How to Restore from a Backup
+
+1. **Connect to the server**
+   ```bash
+   ssh app@your.server.ip
+````
+
+2. **Enter the Postgres container**
+
+   ```bash
+   docker exec -it db bash
+   ```
+
+3. **(Optional) Drop and recreate the database**
+
+   ```bash
+   psql -U postgres -c "DROP DATABASE IF EXISTS active_planet;"
+   psql -U postgres -c "CREATE DATABASE active_planet;"
+   ```
+
+4. **Restore from a backup file**
+
+   * From cron backup:
+
+     ```bash
+     pg_restore -U postgres -d active_planet /var/lib/postgresql/data/backup_active_planet_YYYY-MM-DD.dump
+     ```
+   * From manual snapshot:
+
+     ```bash
+     pg_restore -U postgres -d active_planet /opt/backup/backup_active_planet_YYYY-MM-DD.dump
+     ```
+
+   > Replace `YYYY-MM-DD` with the actual backup date.
+
+5. **Verify the restore**
+
+   ```bash
+   psql -U postgres -d active_planet -c "\dt"
+   ```
+
+   You should see the list of restored tables.
+
+---
+
+### Notes
+
+* Backup files are created using `pg_dump -Fc` (custom format).
+* Use `pg_restore` for restore; it supports schema + data and can run in parallel if needed (`-j 4`).
+* Always verify a backup restore on staging before overwriting production data.
+
 ### Next steps (Step 1 scope)
 - Implement token auth middleware and rate limiting ✅
 - Add models/migrations for SportObject and Accommodation ✅
