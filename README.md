@@ -218,6 +218,26 @@ docker exec api python manage.py shell
 - Coordinates from Google Maps URLs
 - Linked accommodations automatically imported
 
+### Backfill missing accommodations (from already imported legacy data)
+
+Sometimes legacy hotel endpoints were empty during the first import and get fixed later. Use this command to backfill only the missing accommodations referenced in already imported legacy objects:
+
+```bash
+# Development
+docker compose -f ops/docker-compose.dev.yml exec web python manage.py backfill_accommodations --delay 0.5
+
+# Production
+docker exec api python manage.py backfill_accommodations --delay 0.5
+
+# Limit to particular legacy objects (comma/space/semicolon-separated)
+docker exec api python manage.py backfill_accommodations --legacy-ids "5563, 6001 6020;7002" --delay 0.5
+
+# Dry run (report only, no DB writes)
+docker exec api python manage.py backfill_accommodations --dry-run --delay 0.2
+```
+
+The command scans `LegacyObject.raw['Lodging objects']`, collects referenced hotel IDs, filters out the ones already present in the `accommodations` table, and fetches/creates only the missing ones. No sport objects are reprocessed.
+
 ## Database Backups and Restore Guide
 
 We keep local backups of the **Active Planet** PostgreSQL database.  

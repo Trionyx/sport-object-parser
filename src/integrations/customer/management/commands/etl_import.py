@@ -501,14 +501,6 @@ class Command(BaseCommand):
         
         return accommodations_created, accommodations_skipped_empty
     
-    def _create_accommodation(self, acc_data: Dict[str, Any]) -> bool:
-        """Create accommodation record."""
-        legacy_id = acc_data.get('id')
-        
-        # Check if already exists
-        if LegacyObject.objects.filter(legacy_id=legacy_id).exists():
-            return False
-        
     def _normalize_accommodation_data(self, acc_raw: Any) -> Optional[Dict[str, Any]]:
         """Normalize accommodation API response to a dict.
         Accepts dict directly, list with first dict element, or JSON string payloads.
@@ -546,9 +538,16 @@ class Command(BaseCommand):
         except Exception:
             return None
 
+    def _create_accommodation(self, acc_data: Dict[str, Any]) -> bool:
+        """Create or ensure accommodation record exists.
+        Uses Accommodation.customer_id for idempotency. Does NOT write to LegacyObject to avoid PK collisions.
+        Returns True if created, False if already existed or on validation skip.
+        """
+        legacy_id = acc_data.get('id')
+        if legacy_id is None:
+            return False
         try:
             with transaction.atomic():
-                # Create accommodation (using our existing model)
                 from domain.accommodations.models import Accommodation
                 accommodation, created = Accommodation.objects.get_or_create(
                     customer_id=str(legacy_id),
@@ -562,19 +561,7 @@ class Command(BaseCommand):
                         'raw_json': acc_data
                     }
                 )
-                
-                if created:
-                    # Create legacy object record only for new accommodations
-                    LegacyObject.objects.create(
-                        legacy_id=legacy_id,
-                        legacy_uri=acc_data.get('uri'),
-                        raw=acc_data,
-                        processing_step=1
-                    )
-                    return True
-                else:
-                    return False
-                    
+                return bool(created)
         except Exception as e:
             self.stdout.write(f"    ERROR creating accommodation {legacy_id}: {e}")
             logger.error(f"Error creating accommodation {legacy_id}: {e}")
