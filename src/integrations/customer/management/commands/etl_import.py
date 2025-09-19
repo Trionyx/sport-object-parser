@@ -63,6 +63,21 @@ class Command(BaseCommand):
             default=0,
             help='Number of objects to skip from the beginning (default: 0)'
         )
+        parser.add_argument(
+            '--only-ids',
+            type=str,
+            help='Process only these legacy IDs (comma/space/semicolon-separated)'
+        )
+        parser.add_argument(
+            '--only-ids-file',
+            type=str,
+            help='Process only IDs from file (JSON array or newline-separated list)'
+        )
+        parser.add_argument(
+            '--save-failed-ids',
+            type=str,
+            help='Path to save failed legacy IDs as JSON array for re-runs'
+        )
     
     def handle(self, *args, **options):
         batch_size = options['batch_size']
@@ -72,6 +87,9 @@ class Command(BaseCommand):
         id_list_file = options['id_list_file']
         max_objects = options['max_objects']
         offset = options['offset']
+        only_ids_arg = options.get('only_ids')
+        only_ids_file = options.get('only_ids_file')
+        save_failed_ids_path = options.get('save_failed_ids')
         
         if dry_run:
             self.stdout.write(self.style.WARNING('DRY RUN MODE - No data will be saved'))
@@ -87,8 +105,13 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS('Connected to legacy API successfully'))
         
         try:
-            # Get object ID list
-            object_ids = self._get_object_ids(client, id_list_file, save_id_list, max_objects, offset)
+            # Get object ID list (overrides first)
+            override_ids = self._collect_override_ids(only_ids_arg, only_ids_file)
+            if override_ids:
+                object_ids = override_ids
+                self.stdout.write(f'Using explicit ID list with {len(object_ids)} items')
+            else:
+                object_ids = self._get_object_ids(client, id_list_file, save_id_list, max_objects, offset)
             
             if not object_ids:
                 raise CommandError('No object IDs found')
@@ -99,6 +122,16 @@ class Command(BaseCommand):
             stats = self._import_objects(client, mapper, object_ids, batch_size, delay, dry_run)
             
             self._print_summary(stats)
+
+            # Optionally persist failed IDs for convenient re-run
+            failed_ids = stats.get('failed_ids') or []
+            if save_failed_ids_path and failed_ids:
+                try:
+                    with open(save_failed_ids_path, 'w') as f:
+                        json.dump(failed_ids, f, indent=2)
+                    self.stdout.write(f"Saved {len(failed_ids)} failed IDs to {save_failed_ids_path}")
+                except Exception as e:
+                    self.stdout.write(self.style.WARNING(f"Failed to save failed IDs: {e}"))
             
         except Exception as e:
             logger.error(f"ETL failed: {e}")
@@ -162,7 +195,7 @@ class Command(BaseCommand):
     
     def _import_objects(self, client: CustomerETLClient, mapper: LegacyDataMapper,
                        object_ids: List[int], batch_size: int, delay: float, 
-                       dry_run: bool) -> Dict[str, int]:
+                       dry_run: bool) -> Dict[str, Any]:
         """Import objects from legacy API."""
         self.stdout.write('Starting objects import...')
         
@@ -173,6 +206,7 @@ class Command(BaseCommand):
             'skipped_existing': 0,
             'accommodations': 0,
             'accommodations_skipped_empty': 0,
+            'failed_ids': [],
         }
         
         # Process in batches
@@ -209,6 +243,10 @@ class Command(BaseCommand):
                         
                 except Exception as e:
                     stats['errors'] += 1
+                    try:
+                        stats['failed_ids'].append(obj_id)
+                    except Exception:
+                        pass
                     logger.error(f"Error processing object {obj_id}: {e}")
                     self.stdout.write(
                         self.style.ERROR(f"Error processing object {obj_id}: {e}")
@@ -683,6 +721,62 @@ class Command(BaseCommand):
             self.stdout.write(self.style.WARNING(f'\nCompleted with {total_errors} errors'))
         else:
             self.stdout.write(self.style.SUCCESS('\nImport completed successfully!'))
+
+    # ---------------------------------------------------------
+    # ID override utilities
+    # ---------------------------------------------------------
+    def _collect_override_ids(self, ids_arg: Optional[str], ids_file: Optional[str]) -> List[int]:
+        ids: List[int] = []
+        if ids_arg:
+            ids.extend(self._parse_ids_arg(ids_arg))
+        if ids_file:
+            ids_from_file = self._load_ids_file(ids_file)
+            if ids_from_file:
+                ids.extend(ids_from_file)
+        # Deduplicate preserving order
+        seen = set()
+        deduped: List[int] = []
+        for i in ids:
+            if i not in seen:
+                seen.add(i)
+                deduped.append(i)
+        return deduped
+
+    def _parse_ids_arg(self, ids_arg: str) -> List[int]:
+        parts = re.split(r'[\s,;]+', ids_arg.strip())
+        result: List[int] = []
+        for p in parts:
+            if not p:
+                continue
+            try:
+                result.append(int(p))
+            except ValueError:
+                continue
+        return result
+
+    def _load_ids_file(self, path: str) -> List[int]:
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                content = f.read().strip()
+                if not content:
+                    return []
+                # Try JSON first
+                try:
+                    data = json.loads(content)
+                    if isinstance(data, list):
+                        out: List[int] = []
+                        for v in data:
+                            try:
+                                out.append(int(v))
+                            except Exception:
+                                continue
+                        return out
+                except Exception:
+                    pass
+                # Fallback: newline/space separated
+                return [int(x) for x in re.split(r'[\s,;]+', content) if x.isdigit()]
+        except Exception:
+            return []
 
     # ---------------------------------------------------------
     # Slug utilities
