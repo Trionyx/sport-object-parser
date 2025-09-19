@@ -142,6 +142,17 @@ docker compose -f ops/docker-compose.dev.yml exec web python manage.py etl_impor
 
 # Full import (all ~5000 objects) with 0.5s delay
 docker compose -f ops/docker-compose.dev.yml exec web python manage.py etl_import --delay 0.5 --save-id-list
+
+# Re-run only specific legacy IDs
+docker compose -f ops/docker-compose.dev.yml exec web python manage.py etl_import --only-ids "8489, 8490 8491;8492" --delay 0.5
+
+# Re-run from a file of IDs (JSON array or newline/space separated)
+docker compose -f ops/docker-compose.dev.yml exec web python manage.py etl_import --only-ids-file /app/ids_to_retry.json --delay 0.5
+
+# Save failed IDs for easy retry later
+docker compose -f ops/docker-compose.dev.yml exec web python manage.py etl_import --max-objects 1000 --save-failed-ids /app/failed_ids.json
+# Then
+docker compose -f ops/docker-compose.dev.yml exec web python manage.py etl_import --only-ids-file /app/failed_ids.json --delay 0.5
 ```
 
 ### Production (server)
@@ -163,6 +174,17 @@ docker exec api python manage.py etl_import --id-list-file /tmp/legacy_object_id
 
 # Import with custom batch size
 docker exec api python manage.py etl_import --batch-size 25 --delay 0.8
+
+# Re-run only specific legacy IDs
+docker exec api python manage.py etl_import --only-ids "8489, 8490 8491;8492" --delay 0.5
+
+# Re-run from a file of IDs (JSON array or newline/space separated)
+docker exec api python manage.py etl_import --only-ids-file /app/ids_to_retry.json --delay 0.5
+
+# Save failed IDs for easy retry later
+docker exec api python manage.py etl_import --max-objects 1000 --save-failed-ids /app/failed_ids.json
+# Then
+docker exec api python manage.py etl_import --only-ids-file /app/failed_ids.json --delay 0.5
 ```
 
 ### Other useful commands
@@ -183,8 +205,11 @@ docker exec api python manage.py shell
 - Automatically fetches linked accommodations from `?idhotel={id}` endpoint
 - Rate limiting to prevent API overload (configurable delay)
 - Saves ID list for reuse and resumption
+- Selective re-runs via `--only-ids` / `--only-ids-file`
+- Saves failed IDs with `--save-failed-ids` for quick retries
 - Maps legacy data to normalized schema
 - Creates all related records (addresses, sports, contacts, infrastructure)
+- Conflict-safe slug generation to avoid unique constraint collisions
 
 **Data Mapped:**
 - Sport objects with Olympic/Non-Olympic/Paralympic sports
