@@ -26,7 +26,7 @@ class TokenAuthMiddleware:
             return self.get_response(request)
 
         header = request.headers.get("Authorization", "").strip()
-        if not header.startswith("Token "):
+        if not header:
             return error_response(
                 code="Unauthorized",
                 message="Missing token",
@@ -34,7 +34,13 @@ class TokenAuthMiddleware:
                 request=request,
             )
 
-        provided = header[6:].strip()  # Remove "Token " prefix
+        lower_header = header.lower()
+        if lower_header.startswith("token "):
+            provided = header[6:].strip()
+        elif lower_header.startswith("bearer "):
+            provided = header[7:].strip()
+        else:
+            provided = header
         expected = os.getenv("API_TOKEN", "").strip()
         if not expected or provided != expected:
             return error_response(

@@ -90,20 +90,38 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
-    "SCHEMA_PATH_PREFIX": "/api/",
+    "SCHEMA_PATH_PREFIX": "/",
     "AUTHENTICATION_WHITELIST": [],
+    "SCHEMA_CACHE_TIMEOUT": 0,
     "SECURITY": [
         {
             "TokenAuth": []
         }
     ],
-    "SECURITY_DEFINITIONS": {
+    "SECURITY_SCHEMES": {
         "TokenAuth": {
             "type": "apiKey",
             "in": "header",
             "name": "Authorization",
-            "description": "Token-based authentication. Format: 'Token <your-token>'"
+            "description": "API Token. Accepted formats: 'Token <token>', 'Bearer <token>', or '<token>'",
         }
+    },
+    # Ensure securitySchemes are present in components even if not inferred automatically
+    "APPEND_COMPONENTS": {
+        "securitySchemes": {
+            "TokenAuth": {
+                "type": "apiKey",
+                "in": "header",
+                "name": "Authorization",
+                "description": "API Token. Accepted formats: 'Token <token>', 'Bearer <token>', or '<token>'",
+            }
+        }
+    },
+    "SWAGGER_UI_SETTINGS": {
+        # Keep the entered Authorization token across page reloads
+        "persistAuthorization": True,
+        # Nice to have: show request durations in the UI
+        "displayRequestDuration": True,
     },
 }
 

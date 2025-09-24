@@ -116,6 +116,21 @@ class Contact(models.Model):
     email = models.EmailField(null=True, blank=True)
     note = models.TextField(null=True, blank=True)
     active = models.BooleanField(default=True)
+    # Provenance & enrichment
+    SOURCE_LEGACY = "legacy_db"
+    SOURCE_BUSINESS = "business_data_api"
+    SOURCE_AI = "ai"
+    SOURCE_CHOICES = [
+        (SOURCE_LEGACY, "legacy_db"),
+        (SOURCE_BUSINESS, "business_data_api"),
+        (SOURCE_AI, "ai"),
+    ]
+    source = models.CharField(max_length=50, choices=SOURCE_CHOICES, default=SOURCE_LEGACY, db_index=True)
+    source_url = models.URLField(max_length=1000, null=True, blank=True)
+    external_id = models.CharField(max_length=255, null=True, blank=True)
+    fetched_at = models.DateTimeField(null=True, blank=True)
+    raw_json = models.JSONField(default=dict, blank=True)
+    confidence = models.FloatField(null=True, blank=True)
 
     def __str__(self) -> str:
         return self.name

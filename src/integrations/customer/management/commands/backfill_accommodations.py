@@ -7,9 +7,11 @@ from typing import Any, Dict, List, Optional, Set
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.core.validators import URLValidator, validate_email as _ve
 
 from core.models import LegacyObject
 from integrations.customer.etl_client import CustomerETLClient
+from domain.accommodations.models import Accommodation
 
 
 class Command(BaseCommand):
@@ -67,7 +69,6 @@ class Command(BaseCommand):
         self.stdout.write(f'Found {len(lodging_ids)} lodging IDs referenced in legacy data')
 
         # Filter to those not in accommodations
-        from domain.accommodations.models import Accommodation
         existing_ids = set(
             Accommodation.objects.filter(customer_id__in=[str(i) for i in lodging_ids]).values_list('customer_id', flat=True)
         )
@@ -168,7 +169,6 @@ class Command(BaseCommand):
             return None
 
     def _create_accommodation(self, acc_data: Dict[str, Any]) -> bool:
-        from domain.accommodations.models import Accommodation
         legacy_id = acc_data.get('id')
         if legacy_id is None:
             return False
@@ -199,7 +199,6 @@ class Command(BaseCommand):
         if not email:
             return None
         try:
-            from django.core.validators import validate_email as _ve
             _ve(email)
             return email
         except Exception:
@@ -209,7 +208,6 @@ class Command(BaseCommand):
         if not url:
             return None
         try:
-            from django.core.validators import URLValidator
             URLValidator()(url)
             return url
         except Exception:

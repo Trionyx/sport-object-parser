@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 from django.utils.text import slugify
 from django.core.validators import URLValidator
 from django.core.exceptions import ValidationError
+from django.core.validators import validate_email as _ve
 
 from core.models import Object, LegacyObject, Address, Sport, ObjectSport, SportTotal, Contact, InfraDetail, LodgingLink
 
@@ -233,8 +234,7 @@ class LegacyDataMapper:
         
         email = email.strip()
         try:
-            from django.core.validators import validate_email
-            validate_email(email)
+            _ve(email)
             return email
         except ValidationError:
             return None

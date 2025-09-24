@@ -194,8 +194,8 @@ LodgingLink:
 
 ## Acceptance checklist (Step 1)
 - API alive (/health), docs at /docs; Token auth enforced.
-- Legacy data imported one-off; `/api/sport-objects` returns records with `customer_id`.
-- `/api/sport-objects/{customer_id}` returns a single record by original ID.
+- Legacy data imported one-off; `/api/sport-objects` returns records with `legacy_id`.
+- `/api/sport-objects/{legacy_id}` returns a single record by original ID.
 - RapidAPI enrichment available at `/api/sport-objects/enrichment` for existing objects.
 - AI fallback adds >100 valid contact entries (phone/email), with provenance and (optional) contact name/title when present.
 - Logs show AI cost summaries; rate limits enforced; errors structured.

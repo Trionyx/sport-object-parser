@@ -9,9 +9,12 @@ from typing import Any, Dict, List, Optional
 
 from django.core.management.base import BaseCommand, CommandError
 from django.core.validators import validate_email
+from django.core.validators import URLValidator
 from django.db import transaction, IntegrityError
 from django.apps import apps
 from django.utils.text import slugify
+from django.utils import timezone
+from domain.accommodations.models import Accommodation
 
 from core.models import Object, LegacyObject, Address, ObjectSport, SportTotal, Contact, InfraDetail, LodgingLink
 from integrations.customer.etl_client import CustomerETLClient
@@ -396,7 +399,7 @@ class Command(BaseCommand):
     
     def _create_contacts_from_legacy(self, obj: Object, obj_data: Dict[str, Any]):
         """Create contacts from MIGX Contact managers field."""
-        import json
+        # json is available at module level
         
         contacts_json = obj_data.get('Contact managers', '')
         if contacts_json:
@@ -412,7 +415,11 @@ class Command(BaseCommand):
                                 phone=self._validate_phone(contact_data.get('tel')),
                                 email=self._validate_email(contact_data.get('email')),
                                 note=contact_data.get('comment'),
-                                active=contact_data.get('active', '1') == '1'
+                                active=contact_data.get('active', '1') == '1',
+                                source=Contact.SOURCE_LEGACY,
+                                confidence=1.0,
+                                fetched_at=timezone.now(),
+                                raw_json=contact_data,
                             )
             except (json.JSONDecodeError, KeyError) as e:
                 logger.warning(f"Failed to parse contacts for object {obj.legacy_id}: {e}")
@@ -444,7 +451,7 @@ class Command(BaseCommand):
             for url in lodging_urls:
                 if isinstance(url, str) and 'idhotel=' in url:
                     # Extract hotel ID from URL
-                    import re
+                    # re available at module level
                     match = re.search(r'idhotel=(\d+)', url)
                     if match:
                         hotel_id = int(match.group(1))
@@ -548,7 +555,6 @@ class Command(BaseCommand):
             return False
         try:
             with transaction.atomic():
-                from domain.accommodations.models import Accommodation
                 accommodation, created = Accommodation.objects.get_or_create(
                     customer_id=str(legacy_id),
                     defaults={
@@ -597,7 +603,6 @@ class Command(BaseCommand):
             return None
         
         try:
-            from django.core.validators import URLValidator
             validator = URLValidator()
             validator(url)
             return url
