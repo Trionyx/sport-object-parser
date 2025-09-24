@@ -33,8 +33,19 @@ from .filters import apply_object_filters, apply_accommodation_filters
                 "slug": "olympic-pool",
                 "is_published": True,
                 "website_url": "https://example.com",
+                "description_text": "Modern 50m pool with 10 lanes and spectator stands.",
                 "country": "PL",
                 "city": "Warsaw",
+                "address_line1": "123 Main St, 00-001 Warsaw",
+                "infrastructure": [
+                    "Olympic-size pool",
+                    "Gym facilities",
+                    "Sauna"
+                ],
+                "sports": [
+                    {"name": "Swimming", "federation": "FINA", "category": "olympic"},
+                    {"name": "Water Polo", "category": "olympic"}
+                ],
                 "contacts_by_source": {
                     "legacy_db": [{
                         "name": "John Doe",

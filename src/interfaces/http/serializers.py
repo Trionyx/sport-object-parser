@@ -12,6 +12,9 @@ class SportObjectListSerializer(serializers.ModelSerializer):
     country = serializers.SerializerMethodField()
     city = serializers.SerializerMethodField()
     contacts_by_source = serializers.SerializerMethodField()
+    address_line1 = serializers.SerializerMethodField()
+    infrastructure = serializers.SerializerMethodField()
+    sports = serializers.SerializerMethodField()
 
     class Meta:
         model = Object
@@ -22,8 +25,12 @@ class SportObjectListSerializer(serializers.ModelSerializer):
             "slug",
             "is_published",
             "website_url",
+            "description_text",
             "country",
             "city",
+            "address_line1",
+            "infrastructure",
+            "sports",
             "created_at",
             "updated_at",
             "contacts_by_source",
@@ -66,6 +73,36 @@ class SportObjectListSerializer(serializers.ModelSerializer):
             )
         # Drop empty sources for compactness
         return {k: v for k, v in by_source.items() if v}
+
+    def get_address_line1(self, obj: Object) -> str | None:
+        addr = next(iter(getattr(obj, "addresses", []).all()), None) if hasattr(obj, "addresses") else None
+        return addr.line1 if addr else None
+
+    def get_infrastructure(self, obj: Object) -> list[str]:
+        details = getattr(obj, "infra_details", []).all() if hasattr(obj, "infra_details") else []
+        out: list[str] = []
+        for d in details:
+            try:
+                if getattr(d, "key", None) == "infrastructure" and d.value:
+                    out.append(d.value)
+            except Exception:
+                continue
+        return out
+
+    def get_sports(self, obj: Object) -> list[dict[str, Any]]:
+        rels = getattr(obj, "object_sports", []).all() if hasattr(obj, "object_sports") else []
+        result: list[dict[str, Any]] = []
+        for rel in rels:
+            try:
+                sport = rel.sport
+                result.append({
+                    "name": getattr(sport, "name", None),
+                    "federation": getattr(sport, "federation", None),
+                    "category": getattr(rel, "category", None),
+                })
+            except Exception:
+                continue
+        return result
 
 
 class AccommodationListSerializer(serializers.ModelSerializer):
