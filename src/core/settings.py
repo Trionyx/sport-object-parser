@@ -72,20 +72,24 @@ REST_FRAMEWORK = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Active Planet Parser API",
     "DESCRIPTION": """
-    API-only backend for sports objects and accommodations with enrichment via RapidAPI and AI.
+    API-only backend that lists legacy sports objects and accommodations and exposes enrichment results.
     
-    ## Authentication
-    All endpoints require token authentication:
-    ```
-    Authorization: Token <your-api-token>
-    ```
+    This page is an interactive API console. You can make requests directly from here.
     
-    ## Rate Limits
-    - 60 requests per minute per token/IP
-    - Returns `429 Too Many Requests` when exceeded
+    ## How to use
+    1. Click the "Authorize" button at the top-right.
+    2. Enter your token.
+       Then click "Authorize" and close the dialog. The token will be remembered on reload.
+    3. Expand an endpoint, click "Try it out", fill parameters if needed, and press "Execute".
     
-    ## Error Format
-    All errors follow unified JSON schema with `code`, `message`, `details`, and `correlation_id`.
+    ## What you can query now
+    - `/api/sport-objects` — list sport objects with filters & pagination. Each item includes `contacts_by_source` grouped by `legacy_db` (and later `business_data_api` and `ai`).
+    - `/api/accommodations` — list imported accommodations.
+    
+    Notes:
+    - Contacts are grouped and sorted by confidence (highest first). Fields include `name`, `title`, `note`, `kind`, `value`, `confidence`, `source_url`, `fetched_at`.
+    - Rate limit is 60 requests/min per token. Exceeding returns 429.
+    - Errors follow a unified JSON schema with `code`, `message`, optional `details`, and `correlation_id`.
     """,
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
