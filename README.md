@@ -244,7 +244,7 @@ We keep local backups of the **Active Planet** PostgreSQL database.
 There are two backup sources available on the server:
 
 1. **Automated daily backups (cron job):**  
-   Stored in `/var/lib/postgresql/data/backup_active_planet_YYYY-MM-DD.dump`  
+   Stored in `/home/app/db_backup/backup_active_planet_YYYY-MM-DD.dump`  
    (retained for 14 days).
 
 2. **Manual snapshot (one-off backup):**  
