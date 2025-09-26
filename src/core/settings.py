@@ -19,6 +19,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "drf_spectacular",
     "core",
+    "ai",
     "domain.sports",
     "domain.accommodations",
     "integrations.customer",

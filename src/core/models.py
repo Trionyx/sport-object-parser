@@ -131,6 +131,19 @@ class Contact(models.Model):
     fetched_at = models.DateTimeField(null=True, blank=True)
     raw_json = models.JSONField(default=dict, blank=True)
     confidence = models.FloatField(null=True, blank=True)
+    # AI enrichment linkage and review status
+    enrichment_run = models.ForeignKey(
+        "ai.EnrichmentRun", on_delete=models.SET_NULL, null=True, blank=True, related_name="contacts"
+    )
+    STATUS_CANDIDATE = "candidate"
+    STATUS_VERIFIED = "verified"
+    STATUS_REJECTED = "rejected"
+    STATUS_CHOICES = [
+        (STATUS_CANDIDATE, "candidate"),
+        (STATUS_VERIFIED, "verified"),
+        (STATUS_REJECTED, "rejected"),
+    ]
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_CANDIDATE, db_index=True)
 
     def __str__(self) -> str:
         return self.name
