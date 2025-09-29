@@ -238,6 +238,26 @@ docker exec api python manage.py backfill_accommodations --dry-run --delay 0.2
 
 The command scans `LegacyObject.raw['Lodging objects']`, collects referenced hotel IDs, filters out the ones already present in the `accommodations` table, and fetches/creates only the missing ones. No sport objects are reprocessed.
 
+### AI enrichment (list targets for AI)
+
+Use this command to list objects that currently have no AI-sourced contacts. For now it only prints the `legacy_id` and a running count; in the next steps it will perform enrichment.
+
+```bash
+# Development
+docker compose -f ops/docker-compose.dev.yml exec web python manage.py enrich_ai --max-objects 100 --delay 0.1
+
+# Production
+docker exec api python manage.py enrich_ai --max-objects 100 --delay 0.1
+
+# Associate with an existing run (optional)
+docker exec api python manage.py enrich_ai --run-id <run_uuid> --max-objects 50
+```
+
+Arguments:
+- `--max-objects` (int): maximum objects to list (default 100)
+- `--delay` (float): seconds to sleep between items (default 0.0)
+- `--run-id` (uuid): existing `EnrichmentRun.id` to associate (optional; currently informational)
+
 ## Database Backups and Restore Guide
 
 We keep local backups of the **Active Planet** PostgreSQL database.  
