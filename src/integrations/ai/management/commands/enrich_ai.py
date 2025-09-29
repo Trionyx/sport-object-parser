@@ -6,7 +6,7 @@ from typing import Optional
 from django.core.management.base import BaseCommand
 from django.db.models import Exists, OuterRef
 
-from ai.models import EnrichmentRun
+from integrations.ai.models import EnrichmentRun
 from core.models import Object, Contact
 
 

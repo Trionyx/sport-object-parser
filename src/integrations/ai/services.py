@@ -4,7 +4,7 @@ from typing import Optional
 
 from django.utils import timezone
 
-from ai.models import EnrichmentRun
+from .models import EnrichmentRun
 from core.models import Contact, Object
 
 
