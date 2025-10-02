@@ -4,6 +4,8 @@ import json
 import os
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
+import re
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 from integrations.ai.agents.base import AgentResult, BaseAgent
 from integrations.ai.models import EnrichmentRun
@@ -55,6 +57,8 @@ class ContactEnrichmentAgent(BaseAgent):
     ) -> AgentResult:
         # Calls OpenAI in JSON (structured) mode and returns parsed JSON for preview
         try:
+            print(f"[Agent] Start run for legacy_id={obj.legacy_id} name={obj.name}", flush=True)
+            print(f"[Agent] Config: model={self.model_name}, api_base={'set' if self.api_base else 'default'}", flush=True)
             # 1) Discover candidate URLs (primary + alternatives)
             # urls = self._discover_candidate_urls(obj)
 
@@ -70,8 +74,15 @@ class ContactEnrichmentAgent(BaseAgent):
             contacts: List[ExtractedContact] = []
 
             # 4) Ask LLM for candidate sites and contacts (preview-only step)
+            print("[Agent] Building prompts and schema...", flush=True)
             system_prompt, user_prompt, json_schema = self._build_prompts_and_schema(obj)
+            print(f"[Agent] Prompts ready: system_len={len(system_prompt)}, user_len={len(user_prompt)}", flush=True)
             data, raw, usage, cost_usd, raw_response = self._call_llm(system_prompt, user_prompt, json_schema)
+            print("[Agent] LLM call finished. Parsed preview JSON.", flush=True)
+
+            print("[Agent] Normalizing output to our schema...", flush=True)
+            normalized = self._normalize_llm_output(data, json_schema)
+            print(f"[Agent] Normalized keys: {list(normalized.keys())}", flush=True)
 
             # 5) Upsert into DB (disabled in preview step; left as placeholder)
             saved = []
@@ -92,13 +103,14 @@ class ContactEnrichmentAgent(BaseAgent):
             return AgentResult(
                 success=True,
                 data={
-                    "preview": data,
+                    "preview": normalized,
                     "raw": raw,
                     "saved": saved,
                     "meta": {"usage": usage, "cost_usd": cost_usd, "raw_response": raw_response},
                 },
             )
         except Exception as e:
+            print(f"[Agent] Error: {e}", flush=True)
             return AgentResult(success=False, error=str(e))
 
     # ------------------------- hooks (pseudocode) -------------------------
@@ -121,15 +133,8 @@ class ContactEnrichmentAgent(BaseAgent):
         lng = obj.lng
         website = obj.website_url
 
-        system_prompt = (
-            "You are a web research assistant that proposes likely official contact details for a sport facility. "
-            "You MUST perform at least one web search using the web_search tool before answering. "
-            "Rules: 1) Prefer official facility or owner/hotel pages; aggregators are lower priority. "
-            "2) For contacts, include at least one of phone or email (never both empty). "
-            "3) Contacts' source_url must be a canonical page (not a search results URL). "
-            "4) Keep up to 3 top contacts by confidence, aiming for diversity (at least one phone and one email if available). "
-            "Return only valid JSON with no commentary."
-        )
+        # Use system prompt loaded from system.md (see __init__ via BaseAgent)
+        system_prompt = self.system_prompt or ""
         user_prompt = (
             f"Name: {obj.name}\n"
             f"Legacy ID: {obj.legacy_id}\n"
@@ -158,7 +163,7 @@ class ContactEnrichmentAgent(BaseAgent):
                                     "reason": {"type": "string"},
                                     "confidence": {"type": "number"},
                                 },
-                                "required": ["url", "confidence"],
+                                "required": ["url", "reason", "confidence"],
                             },
                         },
                         "contacts": {
@@ -170,18 +175,13 @@ class ContactEnrichmentAgent(BaseAgent):
                                 "properties": {
                                     "name": {"type": "string"},
                                     "title": {"type": "string"},
-                                    "phone": {"type": "string"},
-                                    "email": {"type": "string"},
+                                    "kind": {"type": "string", "enum": ["phone", "email"]},
+                                    "value": {"type": "string"},
                                     "source_url": {"type": "string", "pattern": "^(?!.*google\\.com/search)(?!.*facebook\\.com/search).+"},
-                                    "confidence": {"type": "number"},
-                                    "contact_kind": {"type": "string", "enum": ["phone", "email", "other"]},
+                                    "confidence": {"type": "number"}
                                 },
-                                "required": ["confidence"],
-                                "anyOf": [
-                                    {"required": ["phone"]},
-                                    {"required": ["email"]},
-                                ],
-                            },
+                                "required": ["kind", "value", "source_url", "confidence"]
+                            }
                         },
                         "notes": {"type": "string"},
                     },
@@ -199,14 +199,36 @@ class ContactEnrichmentAgent(BaseAgent):
         # Use Responses API with mandatory web_search tool
         try:
             full_input = f"{system_prompt}\n\n{user_prompt}"
+            # Build tools: web_search + function tool for structured output
+            tools = [
+                {"type": "web_search"},
+                {
+                    "type": "function",
+                    "name": "contact_enrichment_output",
+                    "description": "Final structured output for contact enrichment",
+                    "parameters": response_format.get("json_schema", {}).get("schema", {}),
+                },
+            ]
+            sys_extra = (
+                " You MUST perform at least one web_search call before answering. "
+                "Then, return the final result ONLY by calling the function contact_enrichment_output. "
+                "Do not produce free-form text."
+            )
+            print("[Agent] LLM: calling Responses.create with web_search + function tool (tool_choice=required)...", flush=True)
             resp = client.responses.create(
                 model=self.model_name,
-                input=full_input,
-                tools=[{"type": "web_search"}],
-                tool_choice={"type": "tool", "name": "web_search"},
+                input=[
+                    {"role": "system", "content": system_prompt + sys_extra},
+                    {"role": "user", "content": user_prompt},
+                ],
+                tools=tools,
+                tool_choice="required",
             )
+            print("[Agent] LLM: response received.", flush=True)
             content = getattr(resp, "output_text", None) or "{}"
-        except Exception:
+            print(f"[Agent] LLM: output_text length={len(content)}", flush=True)
+        except Exception as ex:
+            print(f"[Agent] LLM call failed: {ex}", flush=True)
             # Hard fail if tool not available, since we require web search
             raise
 
@@ -226,7 +248,27 @@ class ContactEnrichmentAgent(BaseAgent):
         # Ensure web_search actually used (best-effort check)
         raw_str = json.dumps(raw_response)
         if "web_search" not in raw_str:
+            print("[Agent] LLM: web_search tool not found in raw response.")
             raise RuntimeError("web_search tool was not used in the response")
+        else:
+            print("[Agent] LLM: web_search tool usage detected.")
+
+        # Prefer function/tool call arguments as the structured content
+        fn_args = None
+        try:
+            for item in raw_response.get("output", []):
+                t = item.get("type")
+                if t in ("tool_call", "function_call"):
+                    name = item.get("name") or item.get("function", {}).get("name")
+                    if name == "contact_enrichment_output":
+                        fn_args = item.get("arguments") or item.get("function", {}).get("arguments")
+                        break
+        except Exception:
+            pass
+
+        if fn_args:
+            content = fn_args
+        # else keep content from output_text (may be empty for function calls)
 
         usage_obj = getattr(resp, "usage", None)
         usage = {}
@@ -242,12 +284,137 @@ class ContactEnrichmentAgent(BaseAgent):
                         "completion_tokens": getattr(usage_obj, "completion_tokens", None),
                         "total_tokens": getattr(usage_obj, "total_tokens", None),
                     }
+        print(f"[Agent] LLM: usage={usage}")
         cost_usd = self._estimate_cost_usd(usage)
+        if cost_usd is not None:
+            print(f"[Agent] LLM: estimated cost_usd={cost_usd}")
         try:
             data = json.loads(content)
         except Exception:
             data = {"_unparsed": content}
+        if isinstance(data, dict):
+            print(f"[Agent] Parsed keys: {list(data.keys())}")
         return data, content, usage, cost_usd, raw_response
+
+    # ------------------------- Post-processing -------------------------
+    def _normalize_llm_output(self, data: dict, json_schema: dict) -> dict:
+        # Ensure required top-level keys
+        result = {
+            "candidate_sites": data.get("candidate_sites", []),
+            "contacts": [],
+            "notes": data.get("notes", ""),
+        }
+
+        def _strip_markdown_urls(text: str) -> str:
+            if not isinstance(text, str):
+                return ""
+            # [label](url) → url
+            m = re.search(r"\((https?://[^\s)]+)\)", text)
+            if m:
+                return m.group(1)
+            return text
+
+        def _canonicalize_url(u: Optional[str]) -> Optional[str]:
+            if not u:
+                return None
+            url = _strip_markdown_urls(u)
+            try:
+                parts = urlsplit(url)
+                # drop tracking params like utm_*
+                q = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not k.lower().startswith("utm_")]
+                clean = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(q), ""))
+                return clean
+            except Exception:
+                return url
+
+        def _confidence_to_float(val) -> Optional[float]:
+            if val is None:
+                return 0.5
+            if isinstance(val, (int, float)):
+                x = float(val)
+                if 0.0 <= x <= 1.0:
+                    return x
+            if isinstance(val, str):
+                m = val.strip().lower()
+                mapping = {"high": 0.9, "medium": 0.6, "low": 0.3}
+                if m in mapping:
+                    return mapping[m]
+                try:
+                    x = float(m)
+                    return max(0.0, min(1.0, x))
+                except Exception:
+                    return 0.5
+            return 0.5
+
+        contacts = data.get("contacts") or []
+        for c in contacts:
+            if not isinstance(c, dict):
+                continue
+            name = c.get("name") or ""
+            title = c.get("title")
+            phone = None
+            email = None
+            # Support kind/value shape
+            kind = (c.get("kind") or "").lower()
+            value = c.get("value")
+            if kind == "phone" and value:
+                phone = value
+            elif kind == "email" and value:
+                email = value
+            # Back-compat with previous shapes
+            if c.get("phone") and not phone:
+                phone = c.get("phone")
+            if c.get("email") and not email:
+                email = c.get("email")
+            if not phone and not email:
+                ctype = (c.get("type") or "").lower()
+                contact_val = c.get("contact")
+                if ctype == "phone":
+                    phone = contact_val
+                elif ctype == "email":
+                    email = contact_val
+            # Skip if neither present
+            if not phone and not email:
+                continue
+            src_url = _canonicalize_url(c.get("source_url"))
+            conf = _confidence_to_float(c.get("confidence"))
+            # Down-rank generic municipal listing pages unless facility name appears in URL or notes
+            if src_url and ("/sports-centers" in src_url or "/sports" in src_url) and name == "":
+                conf = max(0.0, min(1.0, (conf or 0.5) - 0.2))
+            result["contacts"].append({
+                "name": name,
+                "title": title,
+                "phone": phone,
+                "email": email,
+                "source_url": src_url,
+                "confidence": conf,
+            })
+
+        # Deduplicate contacts by (normalized phone, normalized email) keeping highest confidence
+        def _norm_phone_key(p: Optional[str]) -> str:
+            if not p:
+                return ""
+            s = str(p)
+            # keep leading + and digits only
+            cleaned = []
+            for i, ch in enumerate(s):
+                if ch.isdigit() or (ch == "+" and i == 0):
+                    cleaned.append(ch)
+            return "".join(cleaned)
+
+        unique: dict[tuple[str, str], dict] = {}
+        for c in result["contacts"]:
+            key = (_norm_phone_key(c.get("phone")), (c.get("email") or "").strip().lower())
+            existing = unique.get(key)
+            if not existing or (c.get("confidence") or 0) > (existing.get("confidence") or 0):
+                unique[key] = c
+        result["contacts"] = list(unique.values())
+
+        # Sort contacts by confidence desc
+        result["contacts"].sort(key=lambda x: (x["confidence"] or 0.0), reverse=True)
+        # Filter out very low-confidence contacts (< 0.2)
+        result["contacts"] = [c for c in result["contacts"] if (c["confidence"] or 0) >= 0.2]
+        return result
 
     def _estimate_cost_usd(self, usage: dict) -> Optional[float]:
         """Estimate USD cost using env-configured per-1K prices; returns None if unavailable."""
