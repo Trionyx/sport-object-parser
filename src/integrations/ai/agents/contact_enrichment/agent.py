@@ -43,9 +43,15 @@ class ContactEnrichmentAgent(BaseAgent):
             prompt_path="src/integrations/ai/agents/contact_enrichment/system.md"
         )
         # Model and API configuration live inside the agent
-        self.model_name = os.getenv("AI_MODEL", "gpt-4o-mini")
+        self.model_name = os.getenv("AI_MODEL", "gpt-4.1")
         self.api_key = os.getenv("AI_API_KEY", "")
         self.api_base = os.getenv("AI_API_BASE")  # optional OpenAI-compatible endpoint
+        # Toggle: 1 = allow LLM "memory" only (no web_search enforced); 0 = require web_search
+        try:
+            self.memory_search_enabled = int(os.getenv("AI_MEMORY_SEARCH", "0")) == 1
+        except Exception:
+            self.memory_search_enabled = False
+        # No model-specific web_search fallback in the rolled-back version
 
     def run(
         self,
@@ -143,7 +149,9 @@ class ContactEnrichmentAgent(BaseAgent):
             f"Address: {line1 or ''}\n"
             f"Coordinates: lat={lat or ''}, lng={lng or ''}\n"
             f"Known website: {website or ''}\n\n"
-            "Task: Provide candidate official sites and contacts. Prefer official pages; if none, suggest owner/hotel pages."
+            "Task: Provide candidate official sites and contacts. Prefer official pages; if none, suggest owner/hotel pages. "
+            "If available across official pages, ensure that the final contacts include at least one phone (E.164) and at least one email. "
+            "If an email or phone is not found anywhere official, state that explicitly in notes and do not invent it."
         )
         json_schema = {
             "type": "json_schema",
@@ -196,12 +204,11 @@ class ContactEnrichmentAgent(BaseAgent):
 
         client = OpenAI(api_key=self.api_key, base_url=self.api_base) if self.api_base else OpenAI(api_key=self.api_key)
 
-        # Use Responses API with mandatory web_search tool
+        # Use Responses API with optional/mandatory web_search based on env flag
         try:
             full_input = f"{system_prompt}\n\n{user_prompt}"
-            # Build tools: web_search + function tool for structured output
+            # Build tools: function tool always; web_search only if required by env flag
             tools = [
-                {"type": "web_search"},
                 {
                     "type": "function",
                     "name": "contact_enrichment_output",
@@ -209,21 +216,31 @@ class ContactEnrichmentAgent(BaseAgent):
                     "parameters": response_format.get("json_schema", {}).get("schema", {}),
                 },
             ]
+            tool_choice = "required"
             sys_extra = (
-                " You MUST perform at least one web_search call before answering. "
-                "Then, return the final result ONLY by calling the function contact_enrichment_output. "
+                " Then, return the final result ONLY by calling the function contact_enrichment_output. "
                 "Do not produce free-form text."
             )
-            print("[Agent] LLM: calling Responses.create with web_search + function tool (tool_choice=required)...", flush=True)
-            resp = client.responses.create(
-                model=self.model_name,
-                input=[
+            if not self.memory_search_enabled:
+                tools.insert(0, {"type": "web_search"})
+                sys_extra = (
+                    " You MUST perform at least one web_search call before answering. "
+                    + sys_extra
+                )
+            print(
+                f"[Agent] LLM: calling Responses.create (memory_search_enabled={self.memory_search_enabled}, tool_choice={tool_choice})...",
+                flush=True,
+            )
+            base_args = {
+                "model": self.model_name,
+                "input": [
                     {"role": "system", "content": system_prompt + sys_extra},
                     {"role": "user", "content": user_prompt},
                 ],
-                tools=tools,
-                tool_choice="required",
-            )
+                "tools": tools,
+                "tool_choice": tool_choice,
+            }
+            resp = client.responses.create(**base_args)
             print("[Agent] LLM: response received.", flush=True)
             content = getattr(resp, "output_text", None) or "{}"
             print(f"[Agent] LLM: output_text length={len(content)}", flush=True)
@@ -245,13 +262,14 @@ class ContactEnrichmentAgent(BaseAgent):
                 except Exception:
                     raw_response = {"_raw": str(resp)}
 
-        # Ensure web_search actually used (best-effort check)
-        raw_str = json.dumps(raw_response)
-        if "web_search" not in raw_str:
-            print("[Agent] LLM: web_search tool not found in raw response.")
-            raise RuntimeError("web_search tool was not used in the response")
-        else:
-            print("[Agent] LLM: web_search tool usage detected.")
+        # Ensure web_search actually used when required (best-effort check)
+        if not self.memory_search_enabled:
+            raw_str = json.dumps(raw_response)
+            if "web_search" not in raw_str:
+                print("[Agent] LLM: web_search tool not found in raw response.")
+                raise RuntimeError("web_search tool was not used in the response")
+            else:
+                print("[Agent] LLM: web_search tool usage detected.")
 
         # Prefer function/tool call arguments as the structured content
         fn_args = None
@@ -394,17 +412,30 @@ class ContactEnrichmentAgent(BaseAgent):
         def _norm_phone_key(p: Optional[str]) -> str:
             if not p:
                 return ""
-            s = str(p)
-            # keep leading + and digits only
-            cleaned = []
-            for i, ch in enumerate(s):
-                if ch.isdigit() or (ch == "+" and i == 0):
-                    cleaned.append(ch)
-            return "".join(cleaned)
+            s = str(p).strip()
+            # normalize common prefixes: 00.. -> +
+            if s.startswith("00"):
+                s = "+" + s[2:]
+            # remove spaces, dashes, parentheses
+            s = "".join(ch for ch in s if ch.isdigit() or ch == "+")
+            # enforce one leading + and digits only after
+            if s.startswith("+"):
+                e164 = "+" + "".join(ch for ch in s[1:] if ch.isdigit())
+            else:
+                e164 = "+" + "".join(ch for ch in s if ch.isdigit()) if s else ""
+            # basic E.164 length guard (3..15 digits after +)
+            if len(e164) < 4 or len(e164) > 16:
+                return ""
+            return e164
 
         unique: dict[tuple[str, str], dict] = {}
         for c in result["contacts"]:
-            key = (_norm_phone_key(c.get("phone")), (c.get("email") or "").strip().lower())
+            phone_e164 = _norm_phone_key(c.get("phone"))
+            if phone_e164:
+                c["phone"] = phone_e164
+            else:
+                c["phone"] = None
+            key = (c.get("phone") or "", (c.get("email") or "").strip().lower())
             existing = unique.get(key)
             if not existing or (c.get("confidence") or 0) > (existing.get("confidence") or 0):
                 unique[key] = c
@@ -412,8 +443,8 @@ class ContactEnrichmentAgent(BaseAgent):
 
         # Sort contacts by confidence desc
         result["contacts"].sort(key=lambda x: (x["confidence"] or 0.0), reverse=True)
-        # Filter out very low-confidence contacts (< 0.2)
-        result["contacts"] = [c for c in result["contacts"] if (c["confidence"] or 0) >= 0.2]
+        # Filter out very low-confidence contacts (< 0.4) to reduce hallucinations
+        result["contacts"] = [c for c in result["contacts"] if (c["confidence"] or 0) >= 0.4]
         return result
 
     def _estimate_cost_usd(self, usage: dict) -> Optional[float]:
