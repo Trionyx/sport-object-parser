@@ -150,7 +150,7 @@ class Command(BaseCommand):
                     self.website_url = acc.website
                     self.lat = None
                     self.lng = None
-                    self.addresses = []
+                    # Intentionally omit 'addresses' attribute to avoid agents calling .all() on a list
 
             adapter = _AdapterObj(acc)
             result = agent.run(obj=adapter, run=run)
