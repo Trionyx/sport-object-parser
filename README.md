@@ -258,6 +258,33 @@ Arguments:
 - `--delay` (float): seconds to sleep between items (default 0.0)
 - `--run-id` (uuid): existing `EnrichmentRun.id` to associate (optional; currently informational)
 
+### AI enrichment for accommodations
+
+Enrich accommodations with AI-sourced contacts (multi-contact support via `AccommodationContact`). Flags are identical to the objects command.
+
+Development (Docker):
+
+```bash
+docker compose -f ops/docker-compose.dev.yml exec ops-web-1 python manage.py enrich_ai_accommodations --max-objects 50 --delay 0.2
+
+# Associate with an existing run (optional)
+docker compose -f ops/docker-compose.dev.yml exec ops-web-1 python manage.py enrich_ai_accommodations --run-id <run_uuid> --max-objects 25 --delay 0.1
+```
+
+Production (server):
+
+```bash
+docker exec api python manage.py enrich_ai_accommodations --max-objects 50 --delay 0.2
+docker exec api python manage.py enrich_ai_accommodations --run-id <run_uuid> --max-objects 25 --delay 0.1
+```
+
+Notes:
+- Budget guard: set `AI_DAILY_BUDGET_USD` to cap daily LLM spend; the command stops early if the cap is reached.
+- Pricing (per‑1M tokens): set `AI_PRICE_PROMPT_PER_1M` and `AI_PRICE_COMPLETION_PER_1M` (falls back to per‑1K envs if unset).
+- Agent selection: set `AI_MEMORY_SEARCH=1` to use memory-only agent; `0` requires web-search when supported.
+- Run outputs: each run aggregates cost and writes logs to `/home/app/logs/run_<id>.json` and a markdown report to `/home/app/reports/run_<id>/report.md`.
+- Monitoring: list runs at `/api/ai/runs` and inspect details at `/api/ai/logs/{run_id}`.
+
 ## Database Backups and Restore Guide
 
 We keep local backups of the **Active Planet** PostgreSQL database.  

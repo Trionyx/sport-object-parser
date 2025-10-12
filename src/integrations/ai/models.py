@@ -29,8 +29,23 @@ class EnrichmentRun(models.Model):
 class EnrichmentLog(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     run = models.ForeignKey(EnrichmentRun, on_delete=models.CASCADE, related_name="logs", db_index=True)
-    # Link to object and denormalized legacy_id for convenience
-    object = models.ForeignKey("core.Object", on_delete=models.CASCADE, related_name="ai_logs", db_index=True)
+    # Linkage: sport object (nullable) and accommodation (nullable), plus denormalized legacy_id
+    object = models.ForeignKey(
+        "core.Object",
+        on_delete=models.CASCADE,
+        related_name="ai_logs",
+        db_index=True,
+        null=True,
+        blank=True,
+    )
+    accommodation = models.ForeignKey(
+        "domain.accommodations.Accommodation",
+        on_delete=models.CASCADE,
+        related_name="ai_logs",
+        db_index=True,
+        null=True,
+        blank=True,
+    )
     legacy_id = models.IntegerField(db_index=True)
     input_prompt = models.TextField(null=True, blank=True)
     raw_response = models.JSONField(null=True, blank=True)
