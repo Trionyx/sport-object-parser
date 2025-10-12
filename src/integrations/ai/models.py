@@ -39,7 +39,7 @@ class EnrichmentLog(models.Model):
         blank=True,
     )
     accommodation = models.ForeignKey(
-        "domain.accommodations.Accommodation",
+        "accommodations.Accommodation",
         on_delete=models.CASCADE,
         related_name="ai_logs",
         db_index=True,
