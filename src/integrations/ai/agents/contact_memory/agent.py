@@ -44,12 +44,13 @@ class MemoryContactAgent(BaseAgent):
         run: Optional[EnrichmentRun] = None,
         max_contacts: int = 3,
         min_confidence: float = 0.5,
+        mode: Optional[str] = None,
     ) -> AgentResult:
         try:
             print(f"[MemoryAgent] Start run for legacy_id={obj.legacy_id} name={obj.name}", flush=True)
             print(f"[MemoryAgent] Config: model={self.model_name}, api_base={'set' if self.api_base else 'default'}", flush=True)
 
-            system_prompt, user_prompt, json_schema = self._build_prompts_and_schema(obj)
+            system_prompt, user_prompt, json_schema = self._build_prompts_and_schema(obj, mode)
             data, raw, usage, cost_usd, raw_response = self._call_llm(system_prompt, user_prompt, json_schema)
 
             normalized = self._normalize_llm_output(data)
@@ -66,7 +67,7 @@ class MemoryContactAgent(BaseAgent):
             print(f"[MemoryAgent] Error: {e}", flush=True)
             return AgentResult(success=False, error=str(e))
 
-    def _build_prompts_and_schema(self, obj: Object) -> Tuple[str, str, dict]:
+    def _build_prompts_and_schema(self, obj: Object, mode: Optional[str]) -> Tuple[str, str, dict]:
         addr = next(iter(getattr(obj, "addresses", []).all()), None) if hasattr(obj, "addresses") else None
         line1 = addr.line1 if addr else None
         city = addr.city if addr else None
@@ -88,6 +89,12 @@ class MemoryContactAgent(BaseAgent):
             "Ensure that, when known, the final contacts include at least one entry with a phone (E.164) and at least one entry with an email. "
             "If an email or phone is not known from internal knowledge, note that explicitly and do not invent it."
         )
+        if (mode or "").lower() == "email_focus":
+            user_prompt += (
+                "\n\nPriority: If available in internal knowledge, provide at least one valid email address. "
+                "Prefer official contact or info addresses. If a specific contact page path is unknown, the homepage is acceptable as source_url. "
+                "Never invent domains or paths. Validate email format strictly."
+            )
         json_schema = {
             "type": "json_schema",
             "json_schema": {
@@ -194,7 +201,32 @@ class MemoryContactAgent(BaseAgent):
             except Exception:
                 parsed = None
         data = parsed if isinstance(parsed, dict) else {"_unparsed": content}
-        return data, content, usage, None, raw_response
+        cost_usd = self._estimate_cost_usd(usage)
+        if cost_usd is not None:
+            print(f"[MemoryAgent] Estimated cost_usd={cost_usd}", flush=True)
+        return data, content, usage, cost_usd, raw_response
+
+    def _estimate_cost_usd(self, usage: dict) -> Optional[float]:
+        """Estimate USD cost using env-configured prices with per-1M preference.
+        Falls back to per-1K envs if per-1M not set.
+        """
+        # Support both OpenAI-style (prompt/completion) and Responses API (input/output) keys
+        pt = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
+        ct = usage.get("completion_tokens") or usage.get("output_tokens") or 0
+        try:
+            prompt_per_1m = float(os.getenv("AI_PRICE_PROMPT_PER_1M", "0") or 0)
+            completion_per_1m = float(os.getenv("AI_PRICE_COMPLETION_PER_1M", "0") or 0)
+            if prompt_per_1m > 0 or completion_per_1m > 0:
+                prompt_per_1k = prompt_per_1m / 1000.0
+                completion_per_1k = completion_per_1m / 1000.0
+            else:
+                prompt_per_1k = float(os.getenv("AI_PRICE_PROMPT_PER_1K", "0") or 0)
+                completion_per_1k = float(os.getenv("AI_PRICE_COMPLETION_PER_1K", "0") or 0)
+        except Exception:
+            return None
+        if (prompt_per_1k <= 0) and (completion_per_1k <= 0):
+            return None
+        return round((pt / 1000.0) * prompt_per_1k + (ct / 1000.0) * completion_per_1k, 6)
 
     def _normalize_llm_output(self, data: dict) -> dict:
         result = {

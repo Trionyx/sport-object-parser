@@ -5,6 +5,7 @@ from typing import Any
 from rest_framework import serializers
 
 from core.models import Object, Contact
+from integrations.ai.models import EnrichmentRun, EnrichmentLog
 from domain.accommodations.models import Accommodation
 
 
@@ -15,6 +16,7 @@ class SportObjectListSerializer(serializers.ModelSerializer):
     address_line1 = serializers.SerializerMethodField()
     infrastructure = serializers.SerializerMethodField()
     sports = serializers.SerializerMethodField()
+    ai_notes = serializers.SerializerMethodField()
 
     class Meta:
         model = Object
@@ -34,6 +36,7 @@ class SportObjectListSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
             "contacts_by_source",
+            "ai_notes",
         ]
 
     def get_country(self, obj: Object) -> str | None:
@@ -104,6 +107,75 @@ class SportObjectListSerializer(serializers.ModelSerializer):
                 continue
         return result
 
+    def get_ai_notes(self, obj: Object) -> str | None:
+        # Extract notes from the latest EnrichmentLog raw_response if present.
+        try:
+            log = (
+                EnrichmentLog.objects
+                .filter(object_id=getattr(obj, "id", None))
+                .order_by("-created_at")
+                .only("raw_response", "created_at")
+                .first()
+            )
+            if not log or not isinstance(log.raw_response, dict):
+                return None
+            raw = log.raw_response
+            # Try to locate tool/function call arguments with a JSON containing 'notes'
+            output = raw.get("output")
+            if isinstance(output, list):
+                for item in output:
+                    try:
+                        t = (item or {}).get("type")
+                        name = (item or {}).get("name") or ((item or {}).get("function") or {}).get("name")
+                        if t in ("tool_call", "function_call") and name == "contact_enrichment_output":
+                            args = (item or {}).get("arguments") or ((item or {}).get("function") or {}).get("arguments")
+                            if isinstance(args, str) and args.strip():
+                                import json as _json
+                                try:
+                                    parsed = _json.loads(args)
+                                    notes = parsed.get("notes") if isinstance(parsed, dict) else None
+                                    if isinstance(notes, str) and notes.strip():
+                                        return notes.strip()
+                                except Exception:
+                                    pass
+                        # Memory agent (no tools): nested message -> content -> output_text.text JSON
+                        if t == "message":
+                            content_list = (item or {}).get("content")
+                            if isinstance(content_list, list):
+                                for c in content_list:
+                                    try:
+                                        if (c or {}).get("type") == "output_text":
+                                            txt = (c or {}).get("text")
+                                            if isinstance(txt, str) and txt.strip():
+                                                import json as _json
+                                                try:
+                                                    parsed = _json.loads(txt)
+                                                    if isinstance(parsed, dict):
+                                                        notes = parsed.get("notes")
+                                                        if isinstance(notes, str) and notes.strip():
+                                                            return notes.strip()
+                                                except Exception:
+                                                    pass
+                                    except Exception:
+                                        continue
+                    except Exception:
+                        continue
+            # Fallback: if output_text-like field present and JSON, parse notes
+            text = raw.get("output_text") or raw.get("content")
+            if isinstance(text, str) and text.strip():
+                import json as _json
+                try:
+                    parsed = _json.loads(text)
+                    if isinstance(parsed, dict):
+                        notes = parsed.get("notes")
+                        if isinstance(notes, str) and notes.strip():
+                            return notes.strip()
+                except Exception:
+                    pass
+            return None
+        except Exception:
+            return None
+
 
 class AccommodationListSerializer(serializers.ModelSerializer):
     legacy_id = serializers.CharField(source="customer_id")
@@ -130,4 +202,38 @@ class AccommodationListSerializer(serializers.ModelSerializer):
         # We can later aggregate from related sport object if linked, or enrich directly per lodging.
         return {}
 
+
+
+class EnrichmentRunSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = EnrichmentRun
+        fields = [
+            "id",
+            "started_at",
+            "finished_at",
+            "status",
+            "objects_total",
+            "objects_succeeded",
+            "objects_failed",
+            "contacts_created",
+            "contacts_updated",
+            "cost_usd",
+            "created_at",
+            "updated_at",
+        ]
+
+
+class EnrichmentLogSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = EnrichmentLog
+        fields = [
+            "id",
+            "run",
+            "legacy_id",
+            "object",
+            "input_prompt",
+            "raw_response",
+            "error",
+            "created_at",
+        ]
 

@@ -448,14 +448,27 @@ class ContactEnrichmentAgent(BaseAgent):
         return result
 
     def _estimate_cost_usd(self, usage: dict) -> Optional[float]:
-        """Estimate USD cost using env-configured per-1K prices; returns None if unavailable."""
+        """Estimate USD cost using env-configured prices.
+        Prefers per-1M envs (AI_PRICE_PROMPT_PER_1M / AI_PRICE_COMPLETION_PER_1M),
+        with backward-compatible fallback to per-1K envs.
+        Returns None if unavailable.
+        """
         # Some models/tools may have separate pricing we cannot infer from tokens.
         # Return None unless explicit prices are configured.
-        pt = usage.get("prompt_tokens") or 0
-        ct = usage.get("completion_tokens") or 0
+        # Support both OpenAI-style (prompt/completion) and Responses API (input/output) keys
+        pt = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
+        ct = usage.get("completion_tokens") or usage.get("output_tokens") or 0
         try:
-            prompt_per_1k = float(os.getenv("AI_PRICE_PROMPT_PER_1K", "0"))
-            completion_per_1k = float(os.getenv("AI_PRICE_COMPLETION_PER_1K", "0"))
+            # Prefer per-1M pricing if provided
+            prompt_per_1m = float(os.getenv("AI_PRICE_PROMPT_PER_1M", "0") or 0)
+            completion_per_1m = float(os.getenv("AI_PRICE_COMPLETION_PER_1M", "0") or 0)
+            if prompt_per_1m > 0 or completion_per_1m > 0:
+                prompt_per_1k = prompt_per_1m / 1000.0
+                completion_per_1k = completion_per_1m / 1000.0
+            else:
+                # Fallback to legacy per-1K envs
+                prompt_per_1k = float(os.getenv("AI_PRICE_PROMPT_PER_1K", "0") or 0)
+                completion_per_1k = float(os.getenv("AI_PRICE_COMPLETION_PER_1K", "0") or 0)
         except Exception:
             return None
         if prompt_per_1k <= 0 and completion_per_1k <= 0:
