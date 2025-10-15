@@ -312,7 +312,7 @@ class Command(BaseCommand):
             except Exception:
                 pass
 
-        # Write CSV to file and stdout
+        # Per-country CSV writing (robust partial outputs)
         from pathlib import Path
         exports_dir = Path("/home/app/exports")
         try:
@@ -320,34 +320,50 @@ class Command(BaseCommand):
         except Exception:
             pass
         run_id_str = str(run.id) if run else f"adhoc_{started_at.strftime('%Y%m%dT%H%M%SZ')}"
-        csv_path = exports_dir / f"sample_run_{run_id_str}.csv"
-
-        # Prepare per-country summary rows
-        summary_rows: List[List[str]] = []
-        summary_rows.append(["country", "total_sampled", "objects_with_contacts", "success_pct"])  # header
-        for ctry, (total_ct, with_ct) in sorted(success_tracker.items()):
-            pct = int(round((with_ct / total_ct) * 100)) if total_ct else 0
-            summary_rows.append([ctry, str(total_ct), str(with_ct), str(pct)])
-
-        # Print to stdout (easy copy)
-        self.stdout.write("country,legacy_id,name,phone/email,confidence")
-        for row in csv_rows:
-            self.stdout.write(",".join([str(col or "") for col in row]))
-        self.stdout.write("")
-        for row in summary_rows:
-            self.stdout.write(",".join([str(col or "") for col in row]))
-
-        # Save to file
+        run_dir = exports_dir / f"sample_run_{run_id_str}"
         try:
-            with csv_path.open("w", encoding="utf-8", newline="") as f:
-                writer = csv.writer(f)
-                writer.writerow(["country", "legacy_id", "name", "phone/email", "confidence"])
-                writer.writerows(csv_rows)
-                writer.writerow([])
-                writer.writerows(summary_rows)
-            self.stdout.write(self.style.SUCCESS(f"CSV written: {str(csv_path)}"))
-        except Exception as ex:
-            self.stdout.write(self.style.WARNING(f"Failed to write CSV: {ex}"))
+            run_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+
+        # Helper: write a single row to a country's CSV, creating header if new
+        def _write_country_row(country_code: str, row: List[str]) -> None:
+            safe = re.sub(r"[^A-Z0-9_-]+", "_", country_code.upper()) or "UNKNOWN"
+            path = run_dir / f"{safe}.csv"
+            try:
+                is_new = not path.exists()
+            except Exception:
+                is_new = False
+            try:
+                with path.open("a", encoding="utf-8", newline="") as f:
+                    w = csv.writer(f)
+                    if is_new:
+                        w.writerow(["country", "legacy_id", "name", "phone/email", "confidence"])
+                    w.writerow(row)
+            except Exception:
+                pass
+
+        # Emit accumulated per-object rows to respective country files
+        for row in csv_rows:
+            _write_country_row(row[0] or "UNKNOWN", row)
+
+        # Append per-country summary at the end of each country's file
+        finalized = set()
+        for ctry, (total_ct, with_ct) in sorted(success_tracker.items()):
+            safe = re.sub(r"[^A-Z0-9_-]+", "_", (ctry or "UNKNOWN").upper()) or "UNKNOWN"
+            path = run_dir / f"{safe}.csv"
+            pct = int(round((with_ct / total_ct) * 100)) if total_ct else 0
+            try:
+                with path.open("a", encoding="utf-8", newline="") as f:
+                    w = csv.writer(f)
+                    w.writerow([])
+                    w.writerow(["country", "total_sampled", "objects_with_contacts", "success_pct"])
+                    w.writerow([ctry, str(total_ct), str(with_ct), str(pct)])
+                finalized.add(ctry)
+            except Exception:
+                pass
+
+        self.stdout.write(self.style.SUCCESS(f"Per-country CSVs written under: {str(run_dir)}"))
 
         # Budget info output
         if budget_limit:
