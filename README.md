@@ -397,7 +397,7 @@ There are two backup sources available on the server:
 - Basic CI/CD ✅
 - Customer ETL one-off import ✅
 - RapidAPI enrichment client + caching
-- AI contact finder with cost logging and budget guard
+- AI contact finder with cost logging and budget guard ✅
 
 ### License
 MIT. See `LICENSE`.
