@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: active_planet
+      POSTGRES_DB: sport_objects
     ports:
       - "5432:5432"
     volumes:

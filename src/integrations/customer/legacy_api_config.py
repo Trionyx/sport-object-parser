@@ -4,7 +4,7 @@ Legacy API configuration and endpoints.
 API is "naked" - no authentication required.
 """
 
-LEGACY_API_BASE_URL = "https://activeplanet.com/dbsync"
+LEGACY_API_BASE_URL = "https://sport-objects.example/dbsync"
 
 # Endpoints
 ENDPOINTS = {
@@ -18,5 +18,5 @@ API_CONFIG = {
     'requires_auth': False,
     'api_key': None,
     'timeout': 30,
-    'user_agent': 'ActivePlanetParser/1.0'
+    'user_agent': 'SportObjectParser/1.0'
 }

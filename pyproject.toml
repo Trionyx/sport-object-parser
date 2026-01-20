@@ -1,8 +1,8 @@
 [tool.poetry]
-name = "active-planet-parser"
+name = "sport-object-parser"
 version = "0.1.0"
 description = "API-only backend to expose and enrich sports objects and accommodations (Step 1)"
-authors = ["Active Planet <dev@active-planet.local>"]
+authors = ["Sport Objects <dev@sport-objects.local>"]
 readme = "README.md"
 packages = [
   { include = "core", from = "src" },
@@ -13,7 +13,7 @@ packages = [
 ]
 
 [tool.poetry.dependencies]
-python = ">=3.11,<3.13"
+python = "3.12"
 django = "^5.0"
 djangorestframework = "^3.15"
 drf-spectacular = "^0.27.2"

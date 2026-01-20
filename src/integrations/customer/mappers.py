@@ -190,7 +190,7 @@ class LegacyDataMapper:
             for link in lodging_links:
                 if isinstance(link, dict):
                     links.append({
-                        'source': link.get('source', 'activeplanet'),
+                        'source': link.get('source', 'sportobjects'),
                         'external_id': link.get('external_id'),
                         'url': self._validate_url(link.get('url'))
                     })

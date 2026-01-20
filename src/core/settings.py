@@ -6,10 +6,23 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
-SECRET_KEY = os.getenv("SECRET_KEY", "dev-secret-key")
-DEBUG = os.getenv("APP_ENV", "dev") == "dev"
+APP_ENV = os.getenv("APP_ENV", "dev")
+DEBUG = APP_ENV == "dev"
 
-ALLOWED_HOSTS: list[str] = ["*"]
+SECRET_KEY = os.getenv("SECRET_KEY")
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = "dev-secret-key"
+    else:
+        raise RuntimeError("SECRET_KEY must be set when APP_ENV is not 'dev'")
+
+_allowed_hosts = [h.strip() for h in os.getenv("ALLOWED_HOSTS", "").split(",") if h.strip()]
+if not _allowed_hosts:
+    if DEBUG:
+        _allowed_hosts = ["localhost", "127.0.0.1"]
+    else:
+        raise RuntimeError("ALLOWED_HOSTS must be set when APP_ENV is not 'dev'")
+ALLOWED_HOSTS: list[str] = _allowed_hosts
 
 INSTALLED_APPS = [
     "django.contrib.auth",
@@ -55,7 +68,7 @@ WSGI_APPLICATION = "core.wsgi.application"
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
-        "NAME": os.getenv("POSTGRES_DB", "active_planet"),
+        "NAME": os.getenv("POSTGRES_DB", "sport_objects"),
         "USER": os.getenv("POSTGRES_USER", "postgres"),
         "PASSWORD": os.getenv("POSTGRES_PASSWORD", "postgres"),
         "HOST": os.getenv("POSTGRES_HOST", "db"),
@@ -71,7 +84,7 @@ REST_FRAMEWORK = {
 }
 
 SPECTACULAR_SETTINGS = {
-    "TITLE": "Active Planet Parser API",
+    "TITLE": "Sport Object Parser API",
     "DESCRIPTION": """
     API-only backend that lists legacy sports objects and accommodations and exposes enrichment results.
     

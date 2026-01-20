@@ -83,7 +83,7 @@ jobs:
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
             set -e
-            APP_DIR=/opt/active-planet-parser
+            APP_DIR=/opt/sport-objects-parser
             REPO_SSH="git@github.com:${{ github.repository }}.git"
             BRANCH="main"
 

@@ -461,7 +461,7 @@ class Command(BaseCommand):
                             object=obj,
                             external_id=str(hotel_id),
                             defaults={
-                                'source': 'activeplanet',
+                                'source': 'sportobjects',
                                 'url': url
                             }
                         )

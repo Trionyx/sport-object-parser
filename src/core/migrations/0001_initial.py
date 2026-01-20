@@ -105,7 +105,7 @@ class Migration(migrations.Migration):
             name="LodgingLink",
             fields=[
                 ("id", models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, serialize=False)),
-                ("source", models.CharField(max_length=255, default="activeplanet")),
+                ("source", models.CharField(max_length=255, default="sportobjects")),
                 ("external_id", models.CharField(max_length=255, null=True, blank=True)),
                 ("url", models.URLField(max_length=1000, null=True, blank=True)),
                 ("object", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="lodging_links", to="core.object")),

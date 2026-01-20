@@ -1,16 +1,56 @@
-## Active Planet Parser – Local Development
+## Sport Object Parser
 
-API-only backend exposing existing sports objects and accommodations, with enrichment via RapidAPI and AI (Step 1).
+API-only backend exposing existing sports objects and accommodations, with enrichment via AI (Step 1).
+
+### Overview
+- API-only service that normalizes legacy sports objects and accommodations.
+- One-off ETL import from a legacy API, plus enrichment via AI.
+- Token auth + rate limiting with unified error responses.
+
+### Key features
+- ETL import with validation, mapping, and audit-friendly raw JSON storage.
+- Enrichment pipeline for contacts (AI).
+- DRF + OpenAPI docs at `/docs`.
+
+### Tech stack
+- Python 3.12, Django, Django REST Framework
+- Postgres, Redis
+- OpenAI-compatible AI
+
+### Demo (local)
+- Start the stack, then open `http://localhost:8000/docs`.
+- Example:
+```
+curl -H "Authorization: Token <API_TOKEN>" http://localhost:8000/api/sport-objects
+```
+
+### Project status
+This is a portfolio project and is not accepting external contributions.
 
 ### Requirements
 - Docker Desktop (or Docker Engine) + Docker Compose
 
 ### 1) Configure environment
-Create a local .env file based on the example.
+Create a local `.env` file with the required variables (see below).
 
 Key variables used during dev:
 - `API_TOKEN`: shared token for requests (`Authorization: Token <key>`)
 - `DB_URL`, `REDIS_URL`: dev defaults point to local compose services
+- `SECRET_KEY`, `ALLOWED_HOSTS`: required in non-dev environments
+- `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`: required by prod compose
+
+Minimal `.env` example:
+```
+APP_ENV=dev
+SECRET_KEY=change-me
+API_TOKEN=change-me
+DB_URL=postgresql+psycopg://postgres:postgres@db:5432/sport_objects
+REDIS_URL=redis://redis:6379/0
+POSTGRES_DB=sport_objects
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=change-me
+ALLOWED_HOSTS=localhost,127.0.0.1
+```
 
 ### 2) Start the stack (Docker)
 
@@ -127,7 +167,7 @@ All errors follow a unified JSON schema:
 
 ## ETL Import (One-off Legacy Data Import)
 
-Import data from the legacy Active Planet API. **Run these commands inside the Docker container:**
+Import data from the legacy Sport Objects API. **Run these commands inside the Docker container:**
 
 ### Development (local Docker)
 ```bash
@@ -200,7 +240,7 @@ docker exec api python manage.py shell
 ```
 
 **ETL Features:**
-- Fetches full object list from `https://activeplanet.com/dbsync?list`
+- Fetches full object list from `https://sport-objects.example/dbsync?list`
 - Imports individual objects from `?id={id}` endpoint
 - Automatically fetches linked accommodations from `?idhotel={id}` endpoint
 - Rate limiting to prevent API overload (configurable delay)
@@ -287,15 +327,15 @@ Notes:
 
 ## Database Backups and Restore Guide
 
-We keep local backups of the **Active Planet** PostgreSQL database.  
+We keep local backups of the **Sport Objects** PostgreSQL database.  
 There are two backup sources available on the server:
 
 1. **Automated daily backups (cron job):**  
-   Stored in `/home/app/db_backup/backup_active_planet_YYYY-MM-DD.dump`  
+   Stored in `/home/app/db_backup/backup_sport_objects_YYYY-MM-DD.dump`  
    (retained for 14 days).
 
 2. **Manual snapshot (one-off backup):**  
-   Stored in `/opt/backup/backup_active_planet_YYYY-MM-DD.dump`  
+   Stored in `/opt/backup/backup_sport_objects_YYYY-MM-DD.dump`  
    (created right after the legacy import).
 
 ---
@@ -316,8 +356,8 @@ There are two backup sources available on the server:
 3. **(Optional) Drop and recreate the database**
 
    ```bash
-   psql -U postgres -c "DROP DATABASE IF EXISTS active_planet;"
-   psql -U postgres -c "CREATE DATABASE active_planet;"
+   psql -U postgres -c "DROP DATABASE IF EXISTS sport_objects;"
+   psql -U postgres -c "CREATE DATABASE sport_objects;"
    ```
 
 4. **Restore from a backup file**
@@ -325,12 +365,12 @@ There are two backup sources available on the server:
    * From cron backup:
 
      ```bash
-     pg_restore -U postgres -d active_planet /var/lib/postgresql/data/backup_active_planet_YYYY-MM-DD.dump
+    pg_restore -U postgres -d sport_objects /var/lib/postgresql/data/backup_sport_objects_YYYY-MM-DD.dump
      ```
    * From manual snapshot:
 
      ```bash
-     pg_restore -U postgres -d active_planet /opt/backup/backup_active_planet_YYYY-MM-DD.dump
+    pg_restore -U postgres -d sport_objects /opt/backup/backup_sport_objects_YYYY-MM-DD.dump
      ```
 
    > Replace `YYYY-MM-DD` with the actual backup date.
@@ -338,7 +378,7 @@ There are two backup sources available on the server:
 5. **Verify the restore**
 
    ```bash
-   psql -U postgres -d active_planet -c "\dt"
+  psql -U postgres -d sport_objects -c "\dt"
    ```
 
    You should see the list of restored tables.
@@ -358,5 +398,8 @@ There are two backup sources available on the server:
 - Customer ETL one-off import ✅
 - RapidAPI enrichment client + caching
 - AI contact finder with cost logging and budget guard
+
+### License
+MIT. See `LICENSE`.
 
 

@@ -162,7 +162,7 @@ class InfraDetail(models.Model):
 class LodgingLink(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     object = models.ForeignKey(Object, on_delete=models.CASCADE, related_name="lodging_links", db_index=True)
-    source = models.CharField(max_length=255, default="activeplanet")
+    source = models.CharField(max_length=255, default="sportobjects")
     external_id = models.CharField(max_length=255, null=True, blank=True)
     url = models.URLField(max_length=1000, null=True, blank=True)
 

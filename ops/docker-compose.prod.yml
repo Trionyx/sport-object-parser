@@ -2,10 +2,11 @@ services:
   db:
     container_name: db
     image: postgres:16-alpine
+    env_file: ../.env
     environment:
-      POSTGRES_DB: active_planet
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
@@ -29,14 +30,14 @@ services:
 
   api:
     container_name: api
-    image: ghcr.io/gptech-lab/active-planet-parser:latest
+    image: ghcr.io/gptech-lab/sport-object-parser:latest
     env_file: ../.env
     environment:
       PYTHONPATH: /app/src
       DJANGO_SETTINGS_MODULE: core.settings
       POSTGRES_HOST: db
       POSTGRES_PORT: 5432
-      POSTGRES_DB: active_planet
+      POSTGRES_DB: sport_objects
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     depends_on:

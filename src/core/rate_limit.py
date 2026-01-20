@@ -20,6 +20,8 @@ class RateLimitMiddleware:
         self.get_response = get_response
         self.client = _redis_client()
         self.requests_per_minute = int(os.getenv("REQUESTS_PER_MINUTE", "60"))
+        self.fail_open = os.getenv("RATE_LIMIT_FAIL_OPEN", "true").lower() in {"1", "true", "yes"}
+        self.app_env = os.getenv("APP_ENV", "dev")
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         # Basic token/IP key
@@ -47,7 +49,14 @@ class RateLimitMiddleware:
             
             return response
         except Exception:
-            # On Redis failure, do not block the request
-            return self.get_response(request)
+            # On Redis failure, fail open in dev unless explicitly disabled.
+            if self.fail_open or self.app_env == "dev":
+                return self.get_response(request)
+            return error_response(
+                code="RateLimitUnavailable",
+                message="Rate limiting unavailable",
+                status=503,
+                request=request,
+            )
 
 
